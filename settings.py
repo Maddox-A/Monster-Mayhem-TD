@@ -65,12 +65,20 @@ START_HEALTH = 100
 # (rounded up): a full-health Grunt (200) takes 10, a hurt one less, a full-health Boss (2000) takes all 100
 EXIT_DAMAGE_DIVIDER = 20
 # multiplier: how many more monsters in each wave. crystals: what you start with.
+# reward_rate: how much of a monster's cost you get for defeating it (Hard has 3x the monsters, so each one is
+#              worth a bit less - otherwise Hard would be the richest difficulty)
+# health_growth: monsters get this many times tougher every wave (1.03 = +3% a wave, so wave 50 is about 4.3x).
+#                Found by simulating whole games (change 133): with 1.045 Medium and 1.04 Hard, a full map was
+#                overrun around waves 34-45, so they were lowered. Hard has 3x the monsters, so it grows slowest
 # ai_think_gap / ai_choices: how well the AI rival plays ("vs AI" mode) - how many frames between its decisions,
 # and how many of its best ideas it picks from at random (1 = always the best one)
 DIFFICULTIES = {
-    "Easy":   {"multiplier": 1, "crystals": 300, "ai_think_gap": 180, "ai_choices": 6},
-    "Medium": {"multiplier": 2, "crystals": 250, "ai_think_gap": 90, "ai_choices": 3},
-    "Hard":   {"multiplier": 3, "crystals": 200, "ai_think_gap": 30, "ai_choices": 1},
+    "Easy":   {"multiplier": 1, "crystals": 650, "reward_rate": 1.0, "health_growth": 1.03,
+               "ai_think_gap": 180, "ai_choices": 6},
+    "Medium": {"multiplier": 2, "crystals": 600, "reward_rate": 0.75, "health_growth": 1.03,
+               "ai_think_gap": 90, "ai_choices": 3},
+    "Hard":   {"multiplier": 3, "crystals": 550, "reward_rate": 0.6, "health_growth": 1.025,
+               "ai_think_gap": 30, "ai_choices": 1},
 }
 # ----- "vs AI" mode: an AI rival defends its own copy of the map against the same waves -----
 GAME_MODES = ["Solo", "vs AI"]  # chosen on the map screen (only offered by the version of the game with towers)
@@ -227,7 +235,7 @@ MONSTER_WALK_FRAMES = 16        # how many frames are in one full walk cycle (tw
 #   fly_height: how many pixels above the path it flies (0 = walks on the path). A flying monster's
 #               "walk" pictures are its flying animation (wings flapping), and one flap covers "stride"
 #   slams:  True if it stops every so often to slam the ground (see SLAM_ settings below)
-#   cost:   how much it is worth in crystals - the player gets REWARD_RATE of this when they defeat it
+#   cost:   how much it is worth in crystals - the player gets "reward_rate" of this when they defeat it
 MONSTER_TYPES = {
     "Grunt": {"size": 1, "stride": 0.540, "speed": 2, "health": 200, "fly_height": 0, "slams": False, "cost": 10},
     "Tank": {"size": 1.6, "stride": 0.347, "speed": 1, "health": 1000, "fly_height": 0, "slams": False, "cost": 60},
@@ -240,7 +248,8 @@ MONSTER_TYPES = {
 # Grunt = the standard monster. Tank = very high health, slow. Flyer = flies, faster.
 # Splitter = splits into Splitlings when beaten. Runner = very low health, extremely fast (gallops).
 # Boss = about 2x a human, slams the ground.
-REWARD_RATE = 0.5               # defeating a monster gives the player half its cost in crystals
+# (The crystals for defeating a monster, and how much tougher monsters get each wave, depend on the
+# difficulty - see "reward_rate" and "health_growth" in DIFFICULTIES)
 SPLITLING_REWARD = 3            # crystals for defeating a Splitling (it isn't in MONSTER_TYPES)
 
 # The Boss's ground slam: every so often it stops, lifts a leg and stamps it down. A shockwave spreads out
@@ -326,8 +335,8 @@ WAVES = [
 ]
 # Income: when a wave is over, every side gets crystals to spend on more defences (the bigger waves later on
 # pay more, so you can keep up with them)
-WAVE_INCOME_BASE = 100          # crystals paid when a wave is over...
-WAVE_INCOME_GROWTH = 10         # ...plus this much for each wave number (wave 1 pays 110, wave 20 pays 300)
+WAVE_INCOME_BASE = 150          # crystals paid when a wave is over (was 100 before change 133)...
+WAVE_INCOME_GROWTH = 15         # ...plus this much for each wave number (wave 1 pays 165, wave 20 pays 450)
 INCOME_MESSAGE_FRAMES = 150     # how long "Wave 3 complete! +130 crystals" shows (2.5 seconds)
 SPAWN_GAP = 40                  # frames between monsters coming out (on Easy) - divided by the multiplier,
                                 # so a Hard wave (3x the monsters) comes out 3x as fast and takes the same time
@@ -410,26 +419,27 @@ RECOIL = 3                      # pixels a gun kicks back when it fires
 
 # Every defence. Range is in metres, fire_delay is frames between shots (60 frames = 1 second).
 # The numbers are a first guess - they will be balanced later. (Change 125: every range was made 1.5x bigger.)
+# (Change 133: every damage was made about 1.5x bigger, because the simulations showed towers falling behind.)
 TOWER_TYPES = {
-    "Standard": {"cost": 50, "range": 10, "damage": 10, "fire_delay": 30, "targets": "Ground",
+    "Standard": {"cost": 50, "range": 10, "damage": 15, "fire_delay": 30, "targets": "Ground",
                  "placed_on": "ground", "shot_colour": (255, 170, 40),
                  "description": "Basic single-target tower. Cheap, so it's a good first defence."},
-    "Splash": {"cost": 125, "range": 8, "damage": 15, "fire_delay": 60, "targets": "Ground & Air",
+    "Splash": {"cost": 125, "range": 8, "damage": 22, "fire_delay": 60, "targets": "Ground & Air",
                "placed_on": "ground", "shot_colour": (255, 110, 30),
                "description": "Explodes on impact, damaging groups of monsters at once."},
-    "Slowing": {"cost": 75, "range": 7.5, "damage": 3, "fire_delay": 45, "targets": "Ground",
+    "Slowing": {"cost": 75, "range": 7.5, "damage": 5, "fire_delay": 45, "targets": "Ground",
                 "placed_on": "ground", "shot_colour": (120, 210, 255),
                 "description": "Low damage, but freezes ground monsters so they move at half speed."},
-    "Poison": {"cost": 100, "range": 9, "damage": 2, "fire_delay": 60, "targets": "Ground & Air",
+    "Poison": {"cost": 100, "range": 9, "damage": 3, "fire_delay": 60, "targets": "Ground & Air",
                "placed_on": "ground", "shot_colour": (120, 230, 60),
                "description": "Poisons monsters so they keep losing health. Great against tanky ones."},
-    "Sniper": {"cost": 200, "range": 15, "damage": 40, "fire_delay": 60, "targets": "Ground & Air",
+    "Sniper": {"cost": 200, "range": 15, "damage": 60, "fire_delay": 60, "targets": "Ground & Air",
                "placed_on": "ground", "shot_colour": YELLOW,
                "description": "Powerful long-range shots that can hit from across the map."},
     "Support": {"cost": 150, "range": 7.5, "damage": 0, "fire_delay": 0, "targets": "Towers",
                 "placed_on": "ground", "shot_colour": YELLOW,
                 "description": "Doesn't attack. Towers in its range fire 25% faster and reach 10% further."},
-    "Spikes": {"cost": 30, "range": 0, "damage": 15, "fire_delay": 0, "targets": "Ground",
+    "Spikes": {"cost": 30, "range": 0, "damage": 22, "fire_delay": 0, "targets": "Ground",
                "placed_on": "path", "shot_colour": WHITE,
                "description": "Placed on the path. Hurts monsters that walk over it, gone after 10."},
     "Barrier": {"cost": 60, "range": 0, "damage": 0, "fire_delay": 0, "targets": "Ground",
@@ -477,6 +487,12 @@ PIXEL_SHADES = 20
 SELL_RATE = 0.7                 # selling a defence gives back 70% of everything spent on it (upgrades too)
 SUPPORT_BOOST = 1 / 0.75        # a Support tower makes towers near it fire 1.33x as fast (frames between shots x 0.75)
 
+# How slowed and poisoned monsters look (change 135): an icy blue / pulsing green tint, ice sparkles circling a
+# slowed monster and bubbles rising off a poisoned one
+SLOW_TINT = (110, 190, 255)
+POISON_TINT = (120, 235, 60)
+ICE_SPARKLES = 4
+POISON_BUBBLES = 3
 SLOW_TIME = 120                 # frames a monster stays slowed (2 seconds)
 POISON_TIME = 180               # frames a monster stays poisoned (3 seconds)
 POISON_TICK = 15                # poison does 1 damage every 15 frames
@@ -511,6 +527,10 @@ PATH_SIDE_RING = 18             # the ground this far out from the edge of the p
                                 # (it is in the path's shadow, so its colour is darker than the rest of the ground)
 PORTAL_CLEARANCE = 20           # and this far away from a portal
 WATER_CLEARANCE = 10            # and this far away from water (ponds, the river)
+GROUND_NEEDED = 0.85            # how much of a tower's base has to be on ground (change 136: was 0.95, which
+                                # stopped towers whenever the edge of the base touched the path's edge, a pond rim
+                                # or a small rock - now the edge can overlap a little (about 7 pixels), but a tower
+                                # still can't go on the path, in water, or on trees, cacti, crystals or big rocks)
 
 # Where things are in the Sniper's watchtower picture (sniper_tower.png)
 SNIPER_GROUND_X = 39            # middle of the stone base (the point that stands on the map)

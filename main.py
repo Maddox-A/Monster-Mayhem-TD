@@ -137,12 +137,14 @@ def get_exit_damage(monster):
     return damage
 
 
-def get_reward(monster):
-    """Crystals the player earns for defeating this monster: REWARD_RATE of its cost
+def get_reward(monster, difficulty):
+    """Crystals the player earns for defeating this monster: the difficulty's "reward_rate" of its cost
     (Splitlings aren't in MONSTER_TYPES, so they give SPLITLING_REWARD)."""
     if monster.kind not in MONSTER_TYPES:
         return SPLITLING_REWARD
-    return int(MONSTER_TYPES[monster.kind]["cost"] * REWARD_RATE)
+    if difficulty not in DIFFICULTIES:
+        difficulty = "Easy"             # validation: unknown difficulty -> Easy, so it doesn't crash
+    return int(MONSTER_TYPES[monster.kind]["cost"] * DIFFICULTIES[difficulty]["reward_rate"])
 
 
 def get_monster_height(name):
@@ -674,6 +676,7 @@ class Monster(TestMonster):
         self.defeated = 0               # how many times it has been "killed" (for testing)
         self.flash_timer = 0            # frames left of flashing white after a tower hit it
         self.announced = False          # has the game announced it arriving yet? (only the Boss is announced)
+        self.status_frame = 0           # counts frames, to animate the slowed / poisoned effects
 
     def get_body_centre(self):
         """The middle of its body. Towers aim here, not at its feet (a flying monster's body is higher up)."""
@@ -698,6 +701,7 @@ class Monster(TestMonster):
             barriers = []
         if self.flash_timer > 0:
             self.flash_timer = self.flash_timer - 1
+        self.status_frame = self.status_frame + 1
         # Poison: lose 1 health every POISON_TICK frames while poisoned
         if self.poison_timer > 0:
             self.poison_timer = self.poison_timer - 1
@@ -730,6 +734,57 @@ class Monster(TestMonster):
         """Where the bottom middle of its picture is drawn."""
         return (int(self.x), int(self.y) + MONSTER_FEET_OFFSET - self.fly_height)
 
+    def draw_status_effects(self, surface):
+        """Animations on a monster that is slowed or poisoned (change 135), drawn on top of it:
+        slowed = tinted icy blue, with ICE_SPARKLES little ice sparkles circling it and twinkling;
+        poisoned = a green tint that pulses, with POISON_BUBBLES bubbles rising off it and popping.
+        Everything is worked out from status_frame, so nothing has to be stored for each sparkle or bubble."""
+        picture = self.get_shown_picture()
+        feet = self.get_feet()
+        centre = self.get_body_centre()
+        if self.slow_timer > 0:
+            tint = get_tinted_picture(picture, SLOW_TINT)
+            tint.set_alpha(95)
+            surface.blit(tint, tint.get_rect(midbottom=feet))
+        if self.poison_timer > 0:
+            pulse = (math.sin(self.status_frame * 0.15) + 1) / 2          # goes 0 -> 1 -> 0 over and over
+            tint = get_tinted_picture(picture, POISON_TINT)
+            tint.set_alpha(int(30 + 60 * pulse))
+            surface.blit(tint, tint.get_rect(midbottom=feet))
+
+        if self.slow_timer > 0:
+            # Ice sparkles going round it in a flat circle (each a little pixel-art "+" that twinkles)
+            for number in range(ICE_SPARKLES):
+                angle = self.status_frame * 0.06 + number * 2 * math.pi / ICE_SPARKLES
+                x = int(centre[0] + math.cos(angle) * 24 * self.size)
+                y = int(centre[1] + math.sin(angle) * 10 * self.size + math.sin(angle * 2) * 8 * self.size)
+                x = x - x % 2                               # line up to a 2-pixel grid, so it looks pixelated
+                y = y - y % 2
+                twinkle = (self.status_frame + number * 7) % 24
+                pygame.draw.rect(surface, WHITE, (x - 2, y - 2, 4, 4))
+                if twinkle < 12:                            # the arms show for half the time (twinkling)
+                    pygame.draw.rect(surface, (150, 220, 255), (x - 6, y - 1, 12, 2))
+                    pygame.draw.rect(surface, (150, 220, 255), (x - 1, y - 6, 2, 12))
+
+        if self.poison_timer > 0:
+            # Bubbles rising off its body: each grows as it rises, then pops (a little ring of dots)
+            for number in range(POISON_BUBBLES):
+                progress = ((self.status_frame + number * 17) % 50) / 50         # 0 = just appeared, 1 = gone
+                x = int(centre[0] + (number - 1) * 12 * self.size + math.sin(self.status_frame * 0.1 + number) * 3)
+                y = int(centre[1] - 10 * self.size - progress * 34 * self.size)
+                x = x - x % 2
+                y = y - y % 2
+                if progress < 0.85:
+                    radius = 3 + int(progress * 4)
+                    pygame.draw.circle(surface, (30, 70, 20), (x, y), radius + 1)       # dark outline
+                    pygame.draw.circle(surface, (120, 235, 60), (x, y), radius)
+                    pygame.draw.rect(surface, (220, 255, 190), (x - radius // 2 - 1, y - radius // 2 - 1, 2, 2))
+                else:
+                    # Popping: 4 dots flying apart
+                    spread = 6 + int((progress - 0.85) * 40)
+                    for dx, dy in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
+                        pygame.draw.rect(surface, (160, 245, 100), (x + dx * spread - 1, y + dy * spread - 1, 2, 2))
+
     def draw(self, surface):
         feet_x = int(self.x)
         feet_y = int(self.y) + MONSTER_FEET_OFFSET
@@ -742,6 +797,8 @@ class Monster(TestMonster):
             pygame.draw.ellipse(surface, (120, 230, 60), ring.inflate(10, 4), 2)    # poison ring
 
         TestMonster.draw(self, surface)         # the walking animation
+        if self.slow_timer > 0 or self.poison_timer > 0:
+            self.draw_status_effects(surface)   # frozen / poisoned animations
         if self.flash_timer > 0:
             # Just been hit: a white copy of its picture on top, fading out
             white = get_white_picture(self.get_shown_picture())
@@ -1149,7 +1206,7 @@ class Board:
         for monster in self.monsters:
             if monster.just_defeated:
                 self.defeated = self.defeated + 1
-                self.crystals = self.crystals + get_reward(monster)     # crystals for defeating it
+                self.crystals = self.crystals + get_reward(monster, self.game.selected_difficulty)  # its crystals
                 self.game.monster_defeated(self, monster)               # (goo, "+5", a sound, stats)
                 if monster.kind == "Splitter":
                     splitters.append(monster)
@@ -1222,8 +1279,9 @@ class Board:
         x, y, target_index = splitter.defeated_at
         stride = MONSTER_TYPES["Splitter"]["stride"] * GRUNT_HEIGHT * SPLITLING_SIZE    # feet don't slide
         for number in range(SPLIT_INTO):
+            health = int(SPLITLING_HEALTH * self.game.get_health_multiplier())     # (tougher in later waves)
             splitling = Monster(self.game.path, self.game.splitling_animations, stride, SPLITLING_SPEED,
-                                      SPLITLING_HEALTH, SPLITLING_SIZE, 0, "Splitling")
+                                      health, SPLITLING_SIZE, 0, "Splitling")
             splitling.x = x
             splitling.y = y
             splitling.target_index = target_index
@@ -1879,12 +1937,16 @@ class Game:
                                                   image_path=os.path.join(UI_DIR, f"button_{file_name}.png"),
                                                   selected_image_path=os.path.join(UI_DIR, f"button_{file_name}_selected.png")))
         # Game mode: "Solo" or "vs AI" (an AI rival defends its own copy of the map against the same waves).
-        # Two buttons between Back and Play - the chosen one has a gold border
+        # Two pixel-art buttons between Back and Play (change 134: like the Easy / Medium / Hard ones) - the
+        # chosen one has a gold border. Their pictures are button_solo.png and button_vs_ai.png
         self.offers_modes = True        # (the map screen shows the Solo / vs AI choice)
         self.selected_mode = "Solo"
         self.mode_buttons = []
         for i in range(len(GAME_MODES)):
-            self.mode_buttons.append(Button(420 + i * 230, 605, 210, 70, GAME_MODES[i], SPAWN_BUTTON_COLOUR))
+            file_name = GAME_MODES[i].lower().replace(" ", "_")         # "Solo" -> "solo", "vs AI" -> "vs_ai"
+            self.mode_buttons.append(Button(420 + i * 230, 600, 216, 80, GAME_MODES[i], SPAWN_BUTTON_COLOUR,
+                                            image_path=os.path.join(UI_DIR, f"button_{file_name}.png"),
+                                            selected_image_path=os.path.join(UI_DIR, f"button_{file_name}_selected.png")))
         # Back (bottom left) and Play (bottom right) are the same size, level with each other
         self.start_button = Button(975, 600, 230, 80, "Play", GREEN,
                                    image_path=os.path.join(titles, "play.png"))
@@ -2297,8 +2359,20 @@ class Game:
         slam_animations = None
         if details["slams"]:
             slam_animations = self.slam_animations[name]
+        health = int(details["health"] * self.get_health_multiplier())       # (tougher in later waves)
         return Monster(self.path, self.monster_animations[name], stride, details["speed"],
-                             details["health"], details["size"], details["fly_height"], name, slam_animations)
+                             health, details["size"], details["fly_height"], name, slam_animations)
+
+    def get_health_multiplier(self):
+        """How much tougher monsters are in this wave: 1 in wave 1, then x the difficulty's "health_growth"
+        every wave after that (e.g. 1.045 on Hard: wave 2 = 1.045x, wave 3 = 1.045 x 1.045 = 1.09x ...)."""
+        growth = DIFFICULTIES[self.selected_difficulty]["health_growth"]
+        multiplier = 1
+        wave = 2
+        while wave <= self.waves.wave_number:
+            multiplier = multiplier * growth
+            wave = wave + 1
+        return multiplier
 
     # ----- The player's side (properties) -----
     # The player's monsters, health, crystals and defences are kept on the player's Board (self.player).
@@ -2550,7 +2624,7 @@ class Game:
             return on_path >= self.path_stamp.count() * 0.85
         else:
             on_ground = self.ground_mask.overlap_area(self.base_mask, (x - radius, y - radius))
-            return on_ground >= self.base_mask.count() * 0.95
+            return on_ground >= self.base_mask.count() * GROUND_NEEDED
 
     def is_under_buttons(self, area):
         """True if the area is under the side menu, its tab, a button or the view of the AI's side
@@ -3843,7 +3917,7 @@ class Game:
 
     def monster_defeated(self, board, monster):
         """A monster was defeated: goo, a fading ghost, "+crystals", a sound, and stats / achievements."""
-        reward = get_reward(monster)
+        reward = get_reward(monster, self.selected_difficulty)
         if board is self.player:
             if self.bounty_timer > 0:
                 board.crystals = board.crystals + reward     # Bounty: double crystals
