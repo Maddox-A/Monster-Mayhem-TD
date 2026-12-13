@@ -46,6 +46,7 @@ FRONTS_DIR = os.path.join(MAPS_DIR, "Fronts")   # see-through pictures of things
 EFFECTS_DIR = os.path.join(MAPS_DIR, "Effects") # pictures of where the water is, for the flowing water
 MONSTERS_DIR = os.path.join(ASSETS_DIR, "Monsters")   # each monster has its own folder in here (e.g. Monsters/Grunt)
 TURRETS_DIR = os.path.join(ASSETS_DIR, "Turrets")
+SOUND_DIR = os.path.join(ASSETS_DIR, "Sounds")     # the 8-bit sounds the game makes, saved after the first start
 CRYSTAL_IMAGE = os.path.join(ASSETS_DIR, "Crystal Image.png")
 
 # HUD (the information along the top of the game screen - no black bar, so the map isn't covered)
@@ -66,18 +67,22 @@ START_HEALTH = 100
 EXIT_DAMAGE_DIVIDER = 20
 # multiplier: how many more monsters in each wave. crystals: what you start with.
 # reward_rate: how much of a monster's cost you get for defeating it (Hard has 3x the monsters, so each one is
-#              worth a bit less - otherwise Hard would be the richest difficulty)
+#              worth less - otherwise Hard would be the richest difficulty).
+#              Change 137: lowered (was 1.0 / 0.75 / 0.6) - a tester reached wave 25 and then didn't need to do
+#              anything else. Simulations showed the map was full and fully upgraded by about wave 25 and 77,000+
+#              crystals were never spent. Now the map fills more slowly and there is always something to buy.
 # health_growth: monsters get this many times tougher every wave (1.03 = +3% a wave, so wave 50 is about 4.3x).
-#                Found by simulating whole games (change 133): with 1.045 Medium and 1.04 Hard, a full map was
-#                overrun around waves 34-45, so they were lowered. Hard has 3x the monsters, so it grows slowest
+#                Change 137: simulated a player who stops building after wave 25 (goes AFK). They now lose on every
+#                difficulty (around wave 38-44), but a player who keeps building can still win. Easy grows fastest
+#                because its waves have only a third of the monsters, so its towers have lots of power to spare.
 # ai_think_gap / ai_choices: how well the AI rival plays ("vs AI" mode) - how many frames between its decisions,
 # and how many of its best ideas it picks from at random (1 = always the best one)
 DIFFICULTIES = {
-    "Easy":   {"multiplier": 1, "crystals": 650, "reward_rate": 1.0, "health_growth": 1.03,
+    "Easy":   {"multiplier": 1, "crystals": 650, "reward_rate": 0.35, "health_growth": 1.05,
                "ai_think_gap": 180, "ai_choices": 6},
-    "Medium": {"multiplier": 2, "crystals": 600, "reward_rate": 0.75, "health_growth": 1.03,
+    "Medium": {"multiplier": 2, "crystals": 600, "reward_rate": 0.25, "health_growth": 1.03,
                "ai_think_gap": 90, "ai_choices": 3},
-    "Hard":   {"multiplier": 3, "crystals": 550, "reward_rate": 0.6, "health_growth": 1.025,
+    "Hard":   {"multiplier": 3, "crystals": 600, "reward_rate": 0.2, "health_growth": 1.025,
                "ai_think_gap": 30, "ai_choices": 1},
 }
 # ----- "vs AI" mode: an AI rival defends its own copy of the map against the same waves -----
@@ -335,8 +340,9 @@ WAVES = [
 ]
 # Income: when a wave is over, every side gets crystals to spend on more defences (the bigger waves later on
 # pay more, so you can keep up with them)
-WAVE_INCOME_BASE = 150          # crystals paid when a wave is over (was 100 before change 133)...
-WAVE_INCOME_GROWTH = 15         # ...plus this much for each wave number (wave 1 pays 165, wave 20 pays 450)
+WAVE_INCOME_BASE = 150          # crystals paid when a wave is over...
+WAVE_INCOME_GROWTH = 8          # ...plus this much for each wave number (wave 1 pays 158, wave 20 pays 310)
+                                # (change 137: was 15 - the early waves pay about the same, the late ones less)
 INCOME_MESSAGE_FRAMES = 150     # how long "Wave 3 complete! +130 crystals" shows (2.5 seconds)
 SPAWN_GAP = 40                  # frames between monsters coming out (on Easy) - divided by the multiplier,
                                 # so a Hard wave (3x the monsters) comes out 3x as fast and takes the same time

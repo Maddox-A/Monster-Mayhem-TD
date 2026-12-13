@@ -1783,6 +1783,14 @@ class Game:
         self.old_screen = None          # a picture of the last screen, faded out over the new one
         self.screen_fade_left = 0       # frames left of that fade (0 = not fading)
 
+        # Show the first frame of the loading screen straight away (change 138), so the window isn't just black
+        # while all the pictures and sounds below are loading. (At frame 0 the logo is still off the left edge.)
+        titles = os.path.join(ASSETS_DIR, "Titles")
+        self.title_img = load_image(os.path.join(titles, "monster_mayhem.png"), (780, 277))
+        self.draw_loading()
+        pygame.display.flip()
+        pygame.event.pump()             # (lets Windows know the game is working, not frozen)
+
         # Load map images
         self.map_paths = get_map_files()
         self.map_previews = []
@@ -1803,15 +1811,13 @@ class Game:
                 self.slam_animations[name] = self.load_walk_animations(sheets, SLAM_FRAMES, still_picture,
                                                                        get_monster_height(name))
 
-        # Title screen images (smaller sizes = more compact)
-        titles = os.path.join(ASSETS_DIR, "Titles")
+        # Title screen images (smaller sizes = more compact). The logo (self.title_img) was loaded above.
         self.background = load_image(os.path.join(ASSETS_DIR, "Backgrounds", "background.png"), (WIDTH, HEIGHT))
         # Zombie apocalypse version (blood moon, graves, fog) used once you're past the title screen
         self.menu_background = load_image(os.path.join(ASSETS_DIR, "Backgrounds", "background_blood_moon.png"),
                                           (WIDTH, HEIGHT))
         self.welcome_img = load_image(os.path.join(titles, "welcome.png"), (380, 89))
-        self.title_img = load_image(os.path.join(titles, "monster_mayhem.png"), (780, 277))
-        self.small_title_img = load_image(os.path.join(titles, "monster_mayhem.png"), (780, 277))
+        self.small_title_img = self.title_img.copy()      # (the same picture, so it isn't loaded twice)
         # PLAY is a normal Button now, so the see-through space round the picture is cut off
         # and it only grows when the mouse is actually on the button (centre stays at 640, 520)
         self.play_button = Button(WIDTH // 2 - 130, 470, 260, 100, "Play", GREEN,

@@ -3,10 +3,14 @@
 #   pixel-art pictures and writing, particles, floating writing (damage numbers, "+5" crystals), defeated monsters
 #   fading away, rings, the falling meteor, achievement pop-ups, the hero power buttons, weather on each map,
 #   and SoundBank, which makes every sound effect and the music in code (no sound files needed).
+#   (Change 138: the sounds are saved in assets/Sounds the first time, so later starts are much quicker.)
 # They are kept in their own file (like ai_rival.py) so main.py doesn't get even longer.
 
+import os
 import math
 import random
+import wave as wav_file          # (for saving .wav files - "wave" is already used for a sound's wave shape)
+import zlib
 from array import array
 import pygame
 from settings import *
@@ -160,7 +164,9 @@ def get_monster_colours(monster):
 
 class SoundBank:
     """Makes every sound effect when the game starts, by working out the wave shape sample by sample
-    (like an old games console's sound chip), so no sound files are needed. Also makes the music."""
+    (like an old games console's sound chip), so no sound files are needed. Also makes the music.
+    Working the samples out is slow in Python (about a million of them), so each sound is saved in
+    SOUND_DIR as a .wav file the first time, and loaded from there the next time the game starts (change 138)."""
 
     def __init__(self):
         self.sounds = {}
@@ -221,8 +227,52 @@ class SoundBank:
                 done = done + 1
         return samples
 
+    def get_file_name(self, name, recipe):
+        """The file a sound is saved in, e.g. "coin_2481035569.wav". The number is worked out from the sound's
+        recipe (its pitches, wave and volume, and the sound card's settings), so if the recipe is ever changed
+        in the code the old file isn't used - a new one is made instead."""
+        number = zlib.crc32((str(recipe) + str(self.rate) + str(self.channels)).encode())
+        return os.path.join(SOUND_DIR, name + "_" + str(number) + ".wav")
+
+    def load_saved(self, file_name):
+        """Loads a sound saved by an earlier run of the game. Returns None if it isn't there (or is broken),
+        so the sound is made again."""
+        if not os.path.exists(file_name):
+            return None
+        try:
+            with wav_file.open(file_name, "rb") as file:
+                # validation: it must be 16-bit with the same rate and channels as the sound card
+                if (file.getsampwidth() != 2 or file.getframerate() != self.rate
+                        or file.getnchannels() != self.channels):
+                    return None
+                samples = file.readframes(file.getnframes())
+            return pygame.mixer.Sound(buffer=samples)
+        except (OSError, EOFError, wav_file.Error, pygame.error):
+            return None                         # validation: a broken file is just made again
+
+    def save(self, file_name, samples):
+        """Saves samples as a .wav file (16-bit, the same rate and channels as the sound card).
+        If it can't be saved (e.g. the folder is read-only) the game carries on - it is just slower next time."""
+        try:
+            if not os.path.isdir(SOUND_DIR):
+                os.makedirs(SOUND_DIR)
+            with wav_file.open(file_name, "wb") as file:
+                file.setnchannels(self.channels)
+                file.setsampwidth(2)            # 2 bytes = 16-bit samples
+                file.setframerate(self.rate)
+                file.writeframes(samples.tobytes())
+        except OSError:
+            pass
+
     def add(self, name, parts, wave, volume):
-        self.sounds[name] = pygame.mixer.Sound(buffer=self.make_samples(parts, wave, volume).tobytes())
+        """Adds one sound effect: loaded from its saved file if there is one, otherwise made (and saved)."""
+        file_name = self.get_file_name(name, [parts, wave, volume])
+        sound = self.load_saved(file_name)
+        if sound is None:
+            samples = self.make_samples(parts, wave, volume)
+            self.save(file_name, samples)
+            sound = pygame.mixer.Sound(buffer=samples.tobytes())
+        self.sounds[name] = sound
 
     def make_sound_effects(self):
         """Every sound effect: (start pitch, end pitch, seconds) parts."""
@@ -285,14 +335,19 @@ class SoundBank:
 
     def make_loop(self, notes, seconds, wave, volume):
         """A whole music part: each note in the list lasts the same time. Notes that come up again are only
-        made once (kept in a dictionary) and copied, which is much quicker."""
+        made once (kept in a dictionary) and copied, which is much quicker. Returns the samples."""
         made = {}
         loop = array("h")
         for note in notes:
             if note not in made:
                 made[note] = self.make_note(note, seconds, wave, volume)
             loop.extend(made[note])
-        return pygame.mixer.Sound(buffer=loop.tobytes())
+        return loop
+
+    def add_music_part(self, name, recipe, samples):
+        """Saves a finished music part and adds it to the music."""
+        self.save(self.get_file_name(name, recipe), samples)
+        self.music_parts.append(pygame.mixer.Sound(buffer=samples.tobytes()))
 
     def make_music(self):
         """A spooky 8 second chiptune loop in A minor: Am - F - Dm - E (the E chord has a G#, which makes it
@@ -311,8 +366,21 @@ class SoundBank:
                 drums.append(1)
             else:
                 drums.append(2)
-        self.music_parts.append(self.make_loop(bass, 0.25, "triangle", 0.35))
-        self.music_parts.append(self.make_loop(tune, 0.25, "square", 0.05))
+        recipes = {"music_bass": [bass, "triangle", 0.35], "music_tune": [tune, "square", 0.05],
+                   "music_drums": [drums, "noise", 0.12, 0.05]}
+
+        # If all three parts were saved last time, just load them
+        saved = []
+        for name in ["music_bass", "music_tune", "music_drums"]:
+            sound = self.load_saved(self.get_file_name(name, recipes[name]))
+            if sound is not None:
+                saved.append(sound)
+        if len(saved) == 3:
+            self.music_parts = saved
+            return
+
+        self.add_music_part("music_bass", recipes["music_bass"], self.make_loop(bass, 0.25, "triangle", 0.35))
+        self.add_music_part("music_tune", recipes["music_tune"], self.make_loop(tune, 0.25, "square", 0.05))
         # Drums: a short hiss on every half beat (louder on the beat)
         hits = {1: self.make_samples([(9000, 6000, 0.05)], "noise", 0.12),
                 2: self.make_samples([(9000, 6000, 0.03)], "noise", 0.05)}
@@ -323,7 +391,7 @@ class SoundBank:
             loop.extend(hit)
             for number in range(quarter - len(hit)):
                 loop.append(0)
-        self.music_parts.append(pygame.mixer.Sound(buffer=loop.tobytes()))
+        self.add_music_part("music_drums", recipes["music_drums"], loop)
 
     def set_music(self, on):
         """Starts or stops the music loop (on = True / False)."""
