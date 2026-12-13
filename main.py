@@ -2861,9 +2861,16 @@ class Game:
                 self.pay_wave_income()
         self.wave_was_running = running
 
-    def get_wave_income(self):
-        """Crystals paid at the end of the current wave: WAVE_INCOME_BASE + WAVE_INCOME_GROWTH x the wave number."""
-        return WAVE_INCOME_BASE + WAVE_INCOME_GROWTH * self.waves.wave_number
+    def get_wave_income(self, wave=None):
+        """Crystals paid at the end of a wave (the current one if no wave is given): the difficulty's
+        "income_base" + its "income_growth" x the wave number (change 143: different for each difficulty)."""
+        if wave is None:
+            wave = self.waves.wave_number
+        difficulty = self.selected_difficulty
+        if difficulty not in DIFFICULTIES:
+            difficulty = "Easy"
+        settings = DIFFICULTIES[difficulty]
+        return settings["income_base"] + settings["income_growth"] * wave
 
     def get_boards(self):
         """Both sides in "vs AI" (so both get the wave income), just the player's in Solo."""
@@ -3688,7 +3695,7 @@ class Game:
         wave = self.waves.wave_number
         if not self.wave_is_running():
             wave = wave + 1
-        income = WAVE_INCOME_BASE + WAVE_INCOME_GROWTH * wave + self.player.income
+        income = self.get_wave_income(wave) + self.player.income
         draw_outlined_text(self.screen, "Income: +" + str(income) + " a wave", 22, YELLOW, (400, 52))
         if self.watching_ai:
             draw_outlined_text(self.screen, "Watching the AI's side - Tab to go back to yours", 34, YELLOW,

@@ -78,11 +78,14 @@ EXIT_DAMAGE_DIVIDER = 20
 # ai_think_gap / ai_choices: how well the AI rival plays ("vs AI" mode) - how many frames between its decisions,
 # and how many of its best ideas it picks from at random (1 = always the best one)
 DIFFICULTIES = {
-    "Easy":   {"multiplier": 1, "crystals": 650, "reward_rate": 0.35, "health_growth": 1.05,
+    "Easy":   {"multiplier": 1, "crystals": 450, "reward_rate": 0.3, "health_growth": 1.04,
+               "income_base": 90, "income_growth": 5,
                "ai_think_gap": 180, "ai_choices": 6},
-    "Medium": {"multiplier": 2, "crystals": 600, "reward_rate": 0.25, "health_growth": 1.03,
+    "Medium": {"multiplier": 2, "crystals": 500, "reward_rate": 0.22, "health_growth": 1.0325,
+               "income_base": 100, "income_growth": 6,
                "ai_think_gap": 90, "ai_choices": 3},
-    "Hard":   {"multiplier": 3, "crystals": 600, "reward_rate": 0.2, "health_growth": 1.025,
+    "Hard":   {"multiplier": 3, "crystals": 600, "reward_rate": 0.2, "health_growth": 1.03,
+               "income_base": 130, "income_growth": 8,
                "ai_think_gap": 30, "ai_choices": 1},
 }
 # ----- "vs AI" mode: an AI rival defends its own copy of the map against the same waves -----
@@ -340,9 +343,8 @@ WAVES = [
 ]
 # Income: when a wave is over, every side gets crystals to spend on more defences (the bigger waves later on
 # pay more, so you can keep up with them)
-WAVE_INCOME_BASE = 150          # crystals paid when a wave is over...
-WAVE_INCOME_GROWTH = 8          # ...plus this much for each wave number (wave 1 pays 158, wave 20 pays 310)
-                                # (change 137: was 15 - the early waves pay about the same, the late ones less)
+# (change 143: how much is paid is now different for each difficulty - see "income_base" and "income_growth" in
+# DIFFICULTIES near the top of this file. It used to be 150 + 8 x the wave number on every difficulty.)
 INCOME_MESSAGE_FRAMES = 150     # how long "Wave 3 complete! +130 crystals" shows (2.5 seconds)
 SPAWN_GAP = 40                  # frames between monsters coming out (on Easy) - divided by the multiplier,
                                 # so a Hard wave (3x the monsters) comes out 3x as fast and takes the same time
