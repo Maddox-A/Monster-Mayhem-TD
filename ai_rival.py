@@ -30,6 +30,8 @@ class AIRival:
         self.timer = think_gap
         self.last_choice = ""           # what it built last, e.g. "Sniper" (shown to the player)
         self.last_sent = ""             # what it sent at the player last, e.g. "Flyer"
+        self.saving_for = None          # a tower it is saving up for (change 159), or None
+        self.air_towers = 0             # how many of its towers can hit flying monsters
         self.spots = []                 # (x, y) places on the map where a tower could go
         self.coverage = {}              # (x, y, range) -> how many pixels of path are inside that range
         self.find_spots()
@@ -105,6 +107,10 @@ class AIRival:
             if name == "Splash":
                 per_second = per_second * AI_SPLASH_BONUS
         if "Air" in stats["targets"]:
+            # Change 159: Flyers are coming and it has (almost) nothing that can hit them - one Flyer getting
+            # through costs about 30 health, so a tower that hits the air is worth a lot more right now
+            if air_share > 0 and self.air_towers < AI_MIN_AIR_TOWERS:
+                return per_second * AI_AIR_URGENCY
             return per_second                       # useful against the whole wave
         return per_second * (1 - air_share)         # only against the monsters on the ground
 
@@ -205,12 +211,21 @@ class AIRival:
     def think(self):
         """Scores every tower it can afford in every free spot, then builds one of its best ideas
         (the very best on Hard; on Easy a random one of its best few, so it makes worse choices).
+        Change 159: it also scores towers it can't afford yet, if it will have enough after one more wave's
+        income - and if one of those is its best idea, it saves up for it (saving_for) instead of building
+        something worse straight away. Otherwise it would never build the expensive towers (change 155).
         Returns what it built as (name, x, y), or None if it built nothing."""
         air_share = self.get_air_share()
+        self.air_towers = 0
+        for tower in self.board.towers:
+            if "Air" in tower.stats["targets"]:
+                self.air_towers = self.air_towers + 1
+        save_limit = self.board.crystals + self.game.get_wave_income()     # what it could have after a wave
+        self.saving_for = None
         ideas = []
         for name in AI_TOWERS:
-            if self.tower_types[name]["cost"] > self.board.crystals:
-                continue                            # can't afford it
+            if self.tower_types[name]["cost"] > save_limit:
+                continue                            # too expensive even after saving up for a wave
             for (x, y) in self.spots:
                 if not self.game.can_place(name, x, y, self.board):
                     continue                        # something is already built here (or too close)
@@ -222,6 +237,9 @@ class AIRival:
         ideas.sort(reverse=True)                    # best score first
         top = ideas[:self.choices]
         score, name, x, y = top[self.random.randrange(len(top))]
+        if self.tower_types[name]["cost"] > self.board.crystals:
+            self.saving_for = name                  # its best idea costs more than it has: wait and save up
+            return None
         self.board.place(name, x, y)
         self.last_choice = name
         return (name, x, y)

@@ -103,7 +103,10 @@ AI_TOWERS = ["Standard", "Splash", "Slowing", "Poison", "Sniper", "Support"]    
 AI_SPOT_GAP = 40                # the AI looks for building spots every 40 pixels across the map
 AI_SPLASH_BONUS = 1.5           # Splash hits groups, so the AI counts its damage as 1.5x
 AI_SLOWING_VALUE = 15           # the AI counts a Slowing tower's slow as worth 15 damage a second (ground only)
-AI_POISON_EXTRA = 12            # poison damage after each Poison hit (3 seconds of 1 damage every 15 frames)
+AI_POISON_EXTRA = 40            # poison damage after each Poison hit (12 ticks of 2 + 0.4% of a monster's health,
+                                # about 3.3 on an ordinary monster - change 153)
+AI_MIN_AIR_TOWERS = 2           # change 159: with fewer towers than this that hit the air, and Flyers coming next...
+AI_AIR_URGENCY = 4              # ...the AI counts towers that hit the air as worth 4x as much
 AI_SUPPORT_SHARE = 0.33         # a Support tower makes towers near it fire 1/0.75 = 1.33x as fast (+0.33)
 RIVAL_VIEW = (8, 56, 320, 180)  # where the small live view of the AI's side goes (x, y, width, height)
 # Sending monsters ("vs AI"): spend crystals to send an extra monster to the other side straight away.
