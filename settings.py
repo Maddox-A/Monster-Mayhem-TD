@@ -672,6 +672,7 @@ BOUNTY_COOLDOWN = 90 * FPS
 # Change 148: the cooldowns are the same, but each hero power can only be used this many times in a game, so
 # they are saved for when they're really needed instead of being used every time they recharge
 ABILITY_MAX_USES = 3
+ARROW_PIXEL = 6                 # change 168: each square of the bouncing START arrow is this many pixels
 # What each hero power says when you hover over its button (change 167)
 ABILITY_INFO = {"Meteor Strike": ["Click where it lands: a big explosion", "that hurts every monster in it."],
                 "Frost Nova": ["Slows every monster on the map", "for 4 seconds."],

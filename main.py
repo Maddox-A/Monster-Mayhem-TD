@@ -3517,6 +3517,49 @@ class Game:
             bubble.draw(self.screen)
         if self.map_front is not None:
             self.screen.blit(self.map_front, (0, 0))      # drawn after the bubbles, so it hides them
+        self.draw_start_arrow()
+
+    def draw_start_arrow(self):
+        """Change 168: a bouncing pixel arrow and the word START by the entrance portal, so it is clear where the
+        monsters come from. It points down at the portal from above (or up from below if there is no room above)."""
+        start_x = self.path[0][0]
+        start_y = self.path[0][1]
+        bounce = int(6 * math.sin(pygame.time.get_ticks() / 150))
+        if start_y > HUD_HEIGHT + 130:
+            direction = 1                       # the arrow is above the portal and points down
+        else:
+            direction = -1                      # not enough room above: below the portal, pointing up
+        tip_y = start_y - direction * (70 + bounce)
+        # A pixel arrow: a shaft and a head made of squares (ARROW_PIXEL big), drawn with a black outline
+        size = ARROW_PIXEL
+        shape = ["..XXX..",
+                 "..XXX..",
+                 "..XXX..",
+                 "XXXXXXX",
+                 ".XXXXX.",
+                 "..XXX.."]                     # (the top row is the back of the arrow, the bottom row the tip)
+        top = tip_y - direction * 0 - (len(shape) * size if direction == 1 else 0)
+        for row in range(len(shape)):
+            if direction == 1:
+                y = top + row * size
+            else:
+                y = tip_y + (len(shape) - 1 - row) * size
+            for column in range(len(shape[row])):
+                if shape[row][column] == "X":
+                    x = start_x - (len(shape[row]) * size) // 2 + column * size
+                    pygame.draw.rect(self.screen, BLACK, (x - 2, y - 2, size + 4, size + 4))
+        for row in range(len(shape)):
+            if direction == 1:
+                y = top + row * size
+            else:
+                y = tip_y + (len(shape) - 1 - row) * size
+            for column in range(len(shape[row])):
+                if shape[row][column] == "X":
+                    x = start_x - (len(shape[row]) * size) // 2 + column * size
+                    pygame.draw.rect(self.screen, (255, 90, 70), (x, y, size, size))
+        label_y = top - 18 if direction == 1 else tip_y + len(shape) * size + 18
+        label_x = min(max(start_x, 45), WIDTH - 45)         # (kept on the screen when the portal is at the edge)
+        draw_pixel_text(self.screen, "START", 24, WHITE, (label_x, label_y))
 
     # ----- "vs AI", sending monsters, and the box for a chosen tower (upgrades and Sell) -----
     def check_winner(self):
