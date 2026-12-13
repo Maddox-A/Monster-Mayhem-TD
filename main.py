@@ -2732,9 +2732,7 @@ class Game:
                     return True
         if area.colliderect(self.get_ability_area()):
             return True                 # not under the hero power buttons
-        preview = self.get_preview_rect()
-        if preview is not None and area.colliderect(preview):
-            return True                 # or the next-wave panel
+        # (Change 145: towers CAN go under the next-wave panel now - it fades away when you need to see them)
         return False
 
     def turn_barrier(self):
@@ -3023,15 +3021,41 @@ class Game:
             return middle + (off_right - middle) * t
 
     def draw_loading(self):
-        """Black background, the sliding Monster Mayhem logo, white text and a white loading bar."""
+        """Black background with twinkling pixel stars, the sliding Monster Mayhem logo, pixel writing and a
+        chunky pixel loading bar that fills up one block at a time (change 144: it used to be smooth writing
+        and a plain white bar, which didn't match the pixel-art look of the rest of the game)."""
         self.screen.fill(BLACK)
+        self.draw_loading_stars()
         logo_x = self.get_title_x()
         self.screen.blit(self.title_img, self.title_img.get_rect(center=(logo_x, 250)))
-        # Text and bar moved down to make room for the logo
-        draw_text(self.screen, "Loading...", 60, WHITE, (WIDTH // 2, 460))
-        pygame.draw.rect(self.screen, WHITE, (340, 500, 600, 40), 3)
-        pygame.draw.rect(self.screen, WHITE, (343, 503, int(594 * self.loading_progress / 100), 34))
-        draw_text(self.screen, f"{self.loading_progress}%", 40, WHITE, (WIDTH // 2, 580))
+        # "LOADING" with 0 to 3 dots, adding one every quarter of a second
+        dots = (self.loading_frame // 15) % 4
+        draw_pixel_text(self.screen, "LOADING" + "." * dots, 60, WHITE, (WIDTH // 2, 452))
+        # The bar: a pixel panel with LOADING_BLOCKS blocks inside, lit up as the loading goes on
+        frame = pygame.Rect(340, 496, 600, 48)
+        draw_pixel_panel(self.screen, frame, (30, 30, 45, 255))
+        block_gap = 4
+        block_width = (frame.width - 16 - block_gap * (LOADING_BLOCKS - 1)) // LOADING_BLOCKS
+        lit = self.loading_progress * LOADING_BLOCKS // 100
+        for number in range(LOADING_BLOCKS):
+            block = pygame.Rect(frame.x + 8 + number * (block_width + block_gap), frame.y + 9, block_width, 30)
+            if number < lit:
+                pygame.draw.rect(self.screen, LOADING_BLUE, block)
+                # a lighter strip along the top of each block, so it looks shiny
+                pygame.draw.rect(self.screen, (170, 235, 255), (block.x, block.y, block.width, 6))
+            else:
+                pygame.draw.rect(self.screen, (55, 55, 75), block)
+        draw_pixel_text(self.screen, str(self.loading_progress) + "%", 40, LOADING_BLUE, (WIDTH // 2, 585))
+
+    def draw_loading_stars(self):
+        """Small square stars on the loading screen. Their places are worked out from their number (not
+        random), so they stay in the same places every frame, and each one twinkles on and off."""
+        for number in range(LOADING_STARS):
+            x = (number * 389 + 61) % WIDTH
+            y = (number * number * 37 + number * 11 + 29) % HEIGHT     # (squared, so they don't line up)
+            size = 2 + number % 3 * 2                   # 2, 4 or 6 pixels
+            if (self.loading_frame // 20 + number) % 5 != 0:      # each star is off 1 time in 5
+                pygame.draw.rect(self.screen, (90, 90, 130), (x, y, size, size))
 
     def draw_fade(self):
         """Fades in two steps, using a black sheet over the screen (255 = solid black, 0 = invisible)."""
@@ -4003,6 +4027,7 @@ class Game:
         self.combo = 0
         self.combo_timer = 0
         self.combo_pop = 0
+        self.preview_alpha = 255        # how solid the next-wave panel is (it fades when towers are under it)
         self.bounty_timer = 0
         self.aiming = False             # True while choosing where the meteor lands
         self.meteors = []
@@ -4193,6 +4218,9 @@ class Game:
                                                       (255, 120, 40), (120, 110, 110)]), 6, 20))
                     still_falling.append(meteor)
             self.meteors = still_falling
+
+        # The next-wave panel fades in or out (in real time, so it works when paused too)
+        self.update_preview_fade()
 
         # Achievements that are just about how things are now
         if running:
@@ -4467,32 +4495,72 @@ class Game:
             y = SPAWN_BUTTON_Y - 76         # (above the spawn buttons in dev_mode.py)
         return pygame.Rect(right - 400, y, 400, 66)
 
+    def should_fade_preview(self):
+        """Change 145: towers can go under the next-wave panel, so it fades to see-through when the player
+        needs to see what's under it: the mouse is near it, a defence is being dragged or the meteor aimed,
+        or the chosen defence (or its upgrade box) is under it."""
+        rect = self.get_preview_rect()
+        if rect is None:
+            return False
+        if self.dragging is not None or self.aiming:
+            return True
+        mouse = get_mouse_position()
+        on_a_button = self.wave_button.rect.collidepoint(mouse) or self.speed_button.rect.collidepoint(mouse)
+        if rect.inflate(PREVIEW_FADE_MARGIN * 2, PREVIEW_FADE_MARGIN * 2).collidepoint(mouse) and not on_a_button:
+            return True             # (not when on Start Wave - you want to read what's coming before clicking)
+        if self.selected is not None:
+            spot = pygame.Rect(self.selected.x - BASE_RADIUS, self.selected.y - BASE_RADIUS,
+                               BASE_RADIUS * 2, BASE_RADIUS * 2)
+            if spot.colliderect(rect):
+                return True
+            panel = self.get_panel_rect()
+            if panel is not None and panel.colliderect(rect):
+                return True
+        return False
+
+    def update_preview_fade(self):
+        """Moves preview_alpha a step towards see-through (PREVIEW_FADED_ALPHA) or solid (255)."""
+        if self.should_fade_preview():
+            self.preview_alpha = max(PREVIEW_FADED_ALPHA, self.preview_alpha - PREVIEW_FADE_SPEED)
+        else:
+            self.preview_alpha = min(255, self.preview_alpha + PREVIEW_FADE_SPEED)
+
     def draw_wave_preview(self):
         """Between waves: what is coming next (a picture and how many of each), with warnings.
-        During a wave: how many monsters are left."""
+        During a wave: how many monsters are left.
+        Change 145: it is drawn on its own see-through layer first, so the whole panel can fade (see
+        should_fade_preview) - box is where the panel goes on that layer, with room above it for the warning."""
         rect = self.get_preview_rect()
         if rect is None or self.is_finished():
             return
-        draw_pixel_panel(self.screen, rect, (25, 18, 40, 220))
+        layer = pygame.Surface((rect.width, rect.height + 30), pygame.SRCALPHA)
+        box = pygame.Rect(0, 30, rect.width, rect.height)
+        self.draw_preview_contents(layer, box)
+        layer.set_alpha(self.preview_alpha)
+        self.screen.blit(layer, (rect.x, rect.y - 30))
+
+    def draw_preview_contents(self, layer, box):
+        """The writing and pictures of the next-wave panel, drawn onto its layer."""
+        draw_pixel_panel(layer, box, (25, 18, 40, 220))
         if self.wave_is_running():
             left = len(self.waves.queue) + len(self.player.monsters)
             if left == 1:
                 words = " monster left"
             else:
                 words = " monsters left"
-            draw_pixel_text(self.screen, "Wave " + str(self.waves.wave_number) + ":  " + str(left) + words,
-                            24, WHITE, rect.center)
+            draw_pixel_text(layer, "Wave " + str(self.waves.wave_number) + ":  " + str(left) + words,
+                            24, WHITE, box.center)
             return
-        draw_pixel_text(self.screen, "NEXT", 18, (200, 200, 230), (rect.x + 30, rect.y + 20))
-        draw_pixel_text(self.screen, str(self.waves.wave_number + 1), 30, WHITE, (rect.x + 30, rect.y + 44))
-        x = rect.x + 72
+        draw_pixel_text(layer, "NEXT", 18, (200, 200, 230), (box.x + 30, box.y + 20))
+        draw_pixel_text(layer, str(self.waves.wave_number + 1), 30, WHITE, (box.x + 30, box.y + 44))
+        x = box.x + 72
         counts = self.get_next_wave_counts()
         has_flyers = False
         has_boss = False
         for name, count in counts:
             icon = self.preview_icons[name]
-            self.screen.blit(icon, icon.get_rect(midbottom=(x + 22, rect.y + 44)))
-            draw_pixel_text(self.screen, "x" + str(count), 18, WHITE, (x + 22, rect.y + 54))
+            layer.blit(icon, icon.get_rect(midbottom=(x + 22, box.y + 44)))
+            draw_pixel_text(layer, "x" + str(count), 18, WHITE, (x + 22, box.y + 54))
             x = x + 54
             if name == "Flyer":
                 has_flyers = True
@@ -4509,7 +4577,7 @@ class Game:
         elif has_flyers and not can_hit_air:
             warning = "Flyers! Build an Air tower"
         if warning != "" and (pygame.time.get_ticks() // 400) % 2 == 0:
-            draw_pixel_text(self.screen, warning, 20, HEALTH_RED, (rect.centerx, rect.y - 14))
+            draw_pixel_text(layer, warning, 20, HEALTH_RED, (box.centerx, box.y - 14))
 
     def draw_combo(self):
         """A combo counter when you defeat 3 or more monsters quickly one after another."""

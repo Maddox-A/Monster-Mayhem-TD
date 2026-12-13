@@ -17,6 +17,15 @@ LOADING_FRAMES = 225    # how long the bar takes to fill (3.75 seconds)
 SLIDE_FRAMES = 48       # how long the logo takes to slide in, and to slide out
 TEXT_FADE_FRAMES = 20   # fade step 1: the loading text and bar fade out to plain black
 FADE_FRAMES = 63        # fade step 2 finishes here: the black fades away to show the title screen
+# Pixel-art loading screen (change 144)
+LOADING_BLOCKS = 20             # the loading bar is made of this many blocks (one lights up every 5%)
+LOADING_BLUE = (0, 200, 255)    # the same blue as the Monster Mayhem logo
+LOADING_STARS = 70              # small twinkling stars in the background
+# The next-wave panel at the bottom of the game screen (change 145): towers can be built under it, and it fades
+# to see-through when the mouse comes near it, while dragging a defence, or when the chosen tower is under it
+PREVIEW_FADED_ALPHA = 55        # how solid it is when faded (255 = solid, 0 = invisible)
+PREVIEW_FADE_SPEED = 25         # how much it fades in or out each frame (so it takes about 1/6 of a second)
+PREVIEW_FADE_MARGIN = 40        # the mouse makes it fade when it is this close to the panel
 # Total = LOADING_FRAMES + FADE_FRAMES = 225 + 63 = 288 frames = 4.8 seconds
 
 # Changing screen (e.g. clicking Battle): the old screen slowly fades into the new one instead of jumping
