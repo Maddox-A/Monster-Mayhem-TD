@@ -1236,6 +1236,7 @@ class Board:
             self.spikes.append(new_thing)
         elif name == "Barrier":
             new_thing = Barrier(x, y, pictures["Barrier"]["pictures"][barrier_direction])
+            new_thing.direction = barrier_direction         # (which of the 4 pictures - saved with the game)
             self.barriers.append(new_thing)
         elif name == "Support":
             new_thing = SupportTower(name, x, y, pictures[name])
@@ -1956,6 +1957,11 @@ class Game:
 
         # Quit pop-up
         self.show_quit_popup = False
+        # Save slots pop-up (change 174): None, "save" (pick a slot to save the game in) or "load" (continue a saved
+        # game or start a new one)
+        self.slot_popup = None
+        self.slot_confirm = None        # an occupied slot that was clicked once: click it again to overwrite
+        self.slot_message = ""
         self.popup_rect = pygame.Rect(WIDTH // 2 - 270, HEIGHT // 2 - 115, 540, 230)
         self.yes_button = Button(WIDTH // 2 - 215, HEIGHT // 2 + 10, 190, 65, "Yes", RED,
                                  image_path=os.path.join(titles, "yes.png"))
@@ -2171,6 +2177,11 @@ class Game:
             if event.type == pygame.QUIT:
                 self.quit()
 
+            # While the save slots pop-up is open, only it can be used (change 174)
+            if self.slot_popup is not None:
+                self.handle_slot_event(event)
+                continue
+
             # While the quit pop-up is open, only Yes and No can be clicked
             if self.show_quit_popup:
                 if self.yes_button.is_clicked(event):
@@ -2196,7 +2207,12 @@ class Game:
 
             # While the settings panel is open, only its buttons can be used
             if self.show_settings:
-                if self.close_settings_button.is_clicked(event) or self.save_button.is_clicked(event):
+                if self.save_button.is_clicked(event):
+                    # Save: in a Solo game it opens the save slots, anywhere else it just closes (change 174)
+                    self.show_settings = False
+                    if self.state == "playing" and self.selected_mode == "Solo" and not self.is_finished():
+                        self.open_slot_popup("save")
+                elif self.close_settings_button.is_clicked(event):
                     self.show_settings = False
                 elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
                     self.show_settings = False      # Esc = same as Close
@@ -2263,7 +2279,11 @@ class Game:
                 if self.back_button.is_clicked(event):
                     self.change_screen("main_menu")
                 elif self.start_button.is_clicked(event):
-                    self.start_game()
+                    # Continue a saved game, or start a new one? (change 174 - only asked if this map has saves)
+                    if self.selected_mode == "Solo" and self.count_saved_games(self.selected_map) > 0:
+                        self.open_slot_popup("load")
+                    else:
+                        self.start_game()
 
             elif self.state == "playing":
                 self.handle_game_event(event)
@@ -2943,7 +2963,7 @@ class Game:
             if self.paused and not self.is_finished():
                 self.update_music()
                 return
-            if not self.show_settings and not self.show_quit_popup and not self.is_finished():
+            if not self.show_settings and not self.show_quit_popup and self.slot_popup is None and not self.is_finished():
                 # At 2x speed everything is updated twice each frame, at 4x four times, and so on
                 # (so the game runs faster but everything still moves exactly the same way)
                 for step in range(GAME_SPEEDS[self.speed_number]):
@@ -3107,6 +3127,9 @@ class Game:
         if self.show_help:
             self.draw_help()
 
+        if self.slot_popup is not None:
+            self.draw_slot_popup()
+
         # The pop-up is drawn last so it appears on top of everything
         if self.show_quit_popup:
             self.draw_quit_popup()
@@ -3231,7 +3254,7 @@ class Game:
         self.screen.blit(self.menu_background, (0, 0))
         self.screen.blit(self.small_title_img, self.small_title_img.get_rect(center=(WIDTH // 2, 160)))
         # Buttons only react to the mouse when the quit pop-up or settings aren't covering them
-        can_hover = not self.show_quit_popup and not self.show_settings
+        can_hover = not self.show_quit_popup and not self.show_settings and self.slot_popup is None
         self.battle_button.draw(self.screen, can_hover=can_hover)
         self.towers_button.draw(self.screen, can_hover=can_hover)
         self.store_button.draw(self.screen, can_hover=can_hover)
@@ -3424,6 +3447,257 @@ class Game:
             self.store_message_timer = self.store_message_timer - 1
             draw_pixel_text(self.screen, self.store_message, 24, YELLOW, (830, 600))
         self.back_button.draw(self.screen, can_hover=not self.show_quit_popup)
+
+    # ----- Save slots (change 174): 3 for every map -----
+    def get_slots(self, map_number):
+        """The 3 save slots of a map: a list of 3, each a saved game (a dictionary) or None if it is empty."""
+        slots = self.save_data["slots"].get(str(map_number))
+        if slots is None:
+            return [None] * SAVE_SLOTS
+        return slots
+
+    def count_saved_games(self, map_number):
+        count = 0
+        for slot in self.get_slots(map_number):
+            if slot is not None:
+                count = count + 1
+        return count
+
+    def is_valid_slot(self, data):
+        """Validation for one saved game read from the save file: the right kinds of values and only real
+        towers, upgrades, difficulties and numbers inside the allowed ranges. A bad one is thrown away."""
+        if not isinstance(data, dict):
+            return False
+        for key in ["difficulty", "wave", "health", "crystals", "towers", "spikes", "barriers", "abilities", "stats"]:
+            if key not in data:
+                return False
+        if data["difficulty"] not in DIFFICULTIES:
+            return False
+        for key in ["wave", "health", "crystals"]:
+            if not isinstance(data[key], int) or data[key] < 0:
+                return False
+        if data["wave"] > len(WAVES) or data["health"] > START_HEALTH:
+            return False
+        if not isinstance(data["towers"], list) or not isinstance(data["spikes"], list):
+            return False
+        if not isinstance(data["barriers"], list) or not isinstance(data["abilities"], list):
+            return False
+        for tower in data["towers"]:
+            if not isinstance(tower, dict) or tower.get("kind") not in TOWER_TYPES:
+                return False
+            if tower["kind"] in ["Spikes", "Barrier"]:
+                return False
+            for key in ["x", "y", "spent", "defeated"]:
+                if not isinstance(tower.get(key), int):
+                    return False
+            if not isinstance(tower.get("upgrades"), list):
+                return False
+            for name in tower["upgrades"]:
+                if not isinstance(name, str):
+                    return False
+        for thing in data["spikes"] + data["barriers"]:
+            if not isinstance(thing, dict) or not isinstance(thing.get("x"), int) or not isinstance(thing.get("y"), int):
+                return False
+        if not isinstance(data["stats"], dict):
+            return False
+        return True
+
+    def make_slot_data(self):
+        """Everything needed to carry on this game later (it is only saved between waves)."""
+        towers = []
+        for tower in self.player.towers:
+            towers.append({"kind": tower.kind, "x": tower.x, "y": tower.y, "upgrades": list(tower.upgrades),
+                           "spent": int(tower.spent), "defeated": tower.defeated, "target_mode": tower.target_mode,
+                           "dug_up": getattr(tower, "dug_up", 0)})
+        spikes = []
+        for spike in self.player.spikes:
+            spikes.append({"x": spike.x, "y": spike.y, "uses_left": spike.uses_left, "spent": int(spike.spent)})
+        barriers = []
+        for barrier in self.player.barriers:
+            barriers.append({"x": barrier.x, "y": barrier.y, "health": int(barrier.health),
+                             "direction": getattr(barrier, "direction", 0), "spent": int(barrier.spent)})
+        abilities = []
+        for ability in self.abilities:
+            abilities.append(ability.uses_left)
+        stats = {}
+        for key in self.stats:
+            stats[key] = int(self.stats[key])
+        return {"difficulty": self.selected_difficulty, "wave": self.waves.wave_number,
+                "health": int(self.player.health), "crystals": int(self.player.crystals), "towers": towers,
+                "spikes": spikes, "barriers": barriers, "abilities": abilities, "stats": stats}
+
+    def open_slot_popup(self, kind):
+        self.slot_popup = kind
+        self.slot_confirm = None
+        self.slot_message = ""
+        self.dragging = None
+        self.aiming = False
+
+    def get_slot_rect(self, number):
+        return pygame.Rect(WIDTH // 2 - 330, 215 + number * 100, 660, 88)
+
+    def get_slot_cancel_rect(self):
+        return pygame.Rect(WIDTH // 2 - 100, 540, 200, 56)
+
+    def get_slot_new_rect(self):
+        return pygame.Rect(WIDTH // 2 - 330, 515, 660, 56)
+
+    def describe_slot(self, data):
+        """e.g. "Easy - Wave 12/50 - 340 crystals - 100 health" for a saved game."""
+        return (data["difficulty"] + " - Wave " + str(data["wave"]) + "/" + str(len(WAVES)) + " - " +
+                str(data["crystals"]) + " crystals - " + str(data["health"]) + " health")
+
+    def handle_slot_event(self, event):
+        """A click in the save slots pop-up. Save: an empty slot saves straight away, a used one needs a second
+        click to overwrite (so a game isn't lost by accident). Load: a used slot continues that game, New game
+        starts a fresh one."""
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+            self.slot_popup = None
+            return
+        if event.type != pygame.MOUSEBUTTONDOWN or event.button != 1:
+            return
+        if self.get_slot_cancel_rect().collidepoint(event.pos) and self.slot_popup == "save":
+            self.slot_popup = None
+            return
+        slots = self.get_slots(self.selected_map)
+        if self.slot_popup == "load":
+            if self.get_slot_new_rect().collidepoint(event.pos):
+                self.slot_popup = None
+                self.start_game()
+                return
+            if self.get_slot_cancel_rect().move(0, 80).collidepoint(event.pos):
+                self.slot_popup = None
+                return
+        for number in range(SAVE_SLOTS):
+            if not self.get_slot_rect(number).collidepoint(event.pos):
+                continue
+            if self.slot_popup == "load":
+                if slots[number] is not None:
+                    self.slot_popup = None
+                    self.load_slot(number)
+                else:
+                    self.play_sound("nope")
+            else:
+                if slots[number] is not None and self.slot_confirm != number:
+                    self.slot_confirm = number              # used: ask again before overwriting
+                    self.play_sound("pick")
+                else:
+                    self.save_to_slot(number)
+            return
+
+    def save_to_slot(self, number):
+        """Saves this game in slot number (0-2) of this map. Validation: only a Solo game that is between waves
+        (a wave in progress can't be saved - monsters would be lost) and only to a slot that exists."""
+        if number < 0 or number >= SAVE_SLOTS:
+            return False
+        if self.wave_is_running():
+            self.slot_message = "Wait until the wave is over to save!"
+            self.slot_confirm = None
+            self.play_sound("nope")
+            return False
+        key = str(self.selected_map)
+        if key not in self.save_data["slots"]:
+            self.save_data["slots"][key] = [None] * SAVE_SLOTS
+        self.save_data["slots"][key][number] = self.make_slot_data()
+        self.save()
+        self.slot_popup = None
+        self.messages.append(FloatingText(WIDTH // 2, 300, "Game saved in slot " + str(number + 1), YELLOW, 40, 90))
+        self.play_sound("upgrade")
+        return True
+
+    def load_slot(self, number):
+        """Continues the game saved in slot number of the chosen map."""
+        data = self.get_slots(self.selected_map)[number]
+        if data is None:
+            return False
+        self.selected_mode = "Solo"
+        self.selected_difficulty = data["difficulty"]
+        self.start_game()
+        self.player.crystals = data["crystals"]
+        self.player.health = data["health"]
+        self.waves.wave_number = data["wave"]
+        self.last_paid_wave = data["wave"]
+        for tower_data in data["towers"]:
+            tower = self.player.place(tower_data["kind"], tower_data["x"], tower_data["y"])
+            tower.upgrades = list(tower_data["upgrades"])
+            tower.spent = tower_data["spent"]
+            tower.defeated = tower_data["defeated"]
+            if tower_data.get("target_mode") in TARGET_MODES:
+                tower.target_mode = tower_data["target_mode"]
+            if tower.kind == "Mine":
+                tower.dug_up = tower_data.get("dug_up", 0)
+        for spike_data in data["spikes"]:
+            spike = self.player.place("Spikes", spike_data["x"], spike_data["y"])
+            spike.uses_left = spike_data.get("uses_left", SPIKE_USES)
+            spike.spent = spike_data.get("spent", spike.spent)
+        for barrier_data in data["barriers"]:
+            direction = barrier_data.get("direction", 0)
+            if direction not in [0, 1, 2, 3]:
+                direction = 0
+            barrier = self.player.place("Barrier", barrier_data["x"], barrier_data["y"], direction)
+            barrier.health = barrier_data.get("health", BARRIER_HEALTH)
+            barrier.spent = barrier_data.get("spent", barrier.spent)
+        self.player.crystals = data["crystals"]             # (placing things paid for them - put it back)
+        for number in range(min(len(self.abilities), len(data["abilities"]))):
+            if isinstance(data["abilities"][number], int):
+                self.abilities[number].uses_left = max(0, min(ABILITY_MAX_USES, data["abilities"][number]))
+        for key in self.stats:
+            if isinstance(data["stats"].get(key), int):
+                self.stats[key] = data["stats"][key]
+        self.shown_crystals = self.player.crystals
+        self.help_timer = 0
+        return True
+
+    def draw_slot_popup(self):
+        """The save slots: 3 rows, each showing the difficulty and how far that game got (or Empty)."""
+        overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 170))
+        self.screen.blit(overlay, (0, 0))
+        mouse = get_mouse_position()
+        panel = pygame.Rect(WIDTH // 2 - 370, 90, 740, 600)
+        draw_pixel_panel(self.screen, panel, (25, 18, 40, 250))
+        if self.slot_popup == "save":
+            title = "SAVE GAME"
+            subtitle = "Pick a slot. Saving over a used slot replaces that game."
+        else:
+            title = "CONTINUE OR NEW GAME?"
+            subtitle = "Pick a saved game to carry on with, or start a new one."
+        draw_pixel_text(self.screen, title, 48, YELLOW, (WIDTH // 2, 135))
+        draw_pixel_text(self.screen, subtitle, 20, (210, 210, 230), (WIDTH // 2, 178))
+        slots = self.get_slots(self.selected_map)
+        for number in range(SAVE_SLOTS):
+            rect = self.get_slot_rect(number)
+            if rect.collidepoint(mouse):
+                draw_pixel_panel(self.screen, rect, (60, 70, 120, 255))
+            else:
+                draw_pixel_panel(self.screen, rect, (40, 50, 80, 255))
+            draw_pixel_text(self.screen, "Slot " + str(number + 1), 28, WHITE, (rect.x + 70, rect.centery))
+            if slots[number] is None:
+                draw_pixel_text(self.screen, "Empty", 28, (150, 150, 170), (rect.x + 360, rect.centery))
+            else:
+                words = self.describe_slot(slots[number])
+                if self.slot_confirm == number:
+                    words = "Click again to REPLACE this game"
+                    colour = (255, 120, 90)
+                else:
+                    colour = WHITE
+                draw_pixel_text(self.screen, words, 22, colour, (rect.x + 385, rect.centery))
+        if self.slot_popup == "load":
+            rect = self.get_slot_new_rect()
+            if rect.collidepoint(mouse):
+                draw_pixel_panel(self.screen, rect, (60, 150, 70, 255))
+            else:
+                draw_pixel_panel(self.screen, rect, (40, 120, 50, 255))
+            draw_pixel_text(self.screen, "START A NEW GAME", 28, WHITE, rect.center)
+            cancel = self.get_slot_cancel_rect().move(0, 80)
+            draw_pixel_panel(self.screen, cancel, (110, 50, 50, 255))
+            draw_pixel_text(self.screen, "BACK", 26, WHITE, cancel.center)
+        else:
+            cancel = self.get_slot_cancel_rect()
+            draw_pixel_panel(self.screen, cancel, (110, 50, 50, 255))
+            draw_pixel_text(self.screen, "CANCEL", 26, WHITE, cancel.center)
+        if self.slot_message != "":
+            draw_pixel_text(self.screen, self.slot_message, 24, (255, 120, 90), (WIDTH // 2, 512))
 
     def draw_quit_popup(self):
         """Darkens the screen and shows Are you sure? with Yes / No."""
@@ -4013,7 +4287,8 @@ class Game:
             self.draw_selected_info()
             self.draw_target_mode()
 
-        can_hover = not self.show_settings and not self.show_quit_popup and self.dragging is None
+        can_hover = (not self.show_settings and not self.show_quit_popup and self.slot_popup is None
+                     and self.dragging is None)
         self.draw_hud(can_hover)
         self.draw_boss_bar(board)
         self.draw_waves(can_hover)
@@ -4294,7 +4569,8 @@ class Game:
     def load_save(self):
         """Loads the achievements, best waves, coins, things bought in the Store and the loadout from SAVE_FILE.
         Validation: a missing, broken or edited file just gives a fresh save instead of crashing."""
-        data = {"achievements": [], "best_waves": {}, "coins": 0, "owned": [], "loadout": list(DEFAULT_LOADOUT)}
+        data = {"achievements": [], "best_waves": {}, "coins": 0, "owned": [], "loadout": list(DEFAULT_LOADOUT),
+                "slots": {}, "history": []}
         try:
             with open(SAVE_FILE, "r") as file:
                 loaded = json.load(file)
@@ -4320,6 +4596,18 @@ class Game:
                     data["owned"].append(name)
         if "loadout" in loaded and self.is_valid_loadout(loaded["loadout"], data["owned"]):
             data["loadout"] = loaded["loadout"]
+        # Change 174: the saved games - 3 slots for each map; any slot that isn't a valid saved game is emptied
+        if "slots" in loaded and isinstance(loaded["slots"], dict):
+            for key in loaded["slots"]:
+                slots = loaded["slots"][key]
+                if key in ["0", "1", "2"] and isinstance(slots, list) and len(slots) == SAVE_SLOTS:
+                    checked = []
+                    for slot in slots:
+                        if slot is not None and self.is_valid_slot(slot):
+                            checked.append(slot)
+                        else:
+                            checked.append(None)
+                    data["slots"][key] = checked
         return data
 
     def is_valid_loadout(self, loadout, owned):
@@ -4540,7 +4828,8 @@ class Game:
     def update_extras(self):
         """The countdown between waves, hero powers recharging, the meteors, achievements, the effects that
         move in real time, and the end of the game (results screen, saving the best wave)."""
-        running = not self.show_settings and not self.show_quit_popup and not self.is_finished()
+        running = (not self.show_settings and not self.show_quit_popup and self.slot_popup is None
+                   and not self.is_finished())
         steps = 0
         if running:
             steps = GAME_SPEEDS[self.speed_number]
