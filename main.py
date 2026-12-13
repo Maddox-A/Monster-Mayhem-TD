@@ -2233,7 +2233,8 @@ class Game:
         for name in MONSTER_TYPES:
             sheets, still_picture = get_monster_files(name)
             self.monster_animations[name] = self.load_walk_animations(sheets, MONSTER_WALK_FRAMES, still_picture,
-                                                                      get_monster_height(name))
+                                                                      get_monster_height(name),
+                                                                      VERTICAL_WALK_SCALE.get(name, 1.0))
             if MONSTER_TYPES[name]["slams"]:
                 sheets, still_picture = get_animation_files(name, "slam")
                 self.slam_animations[name] = self.load_walk_animations(sheets, SLAM_FRAMES, still_picture,
@@ -2737,7 +2738,7 @@ class Game:
         so it stops and only the Main Menu button works. Also when every wave is beaten in Solo (VICTORY!)."""
         return self.game_over or self.winner is not None or self.victory
 
-    def load_walk_animations(self, sheets, frame_count, still_image_path, height):
+    def load_walk_animations(self, sheets, frame_count, still_image_path, height, up_down_scale=1.0):
         """Loads a monster's walking animations once, when the game starts.
         sheets: dictionary of sprite sheet files for "side", "up" and "down". frame_count: frames in each sheet.
         still_image_path: a single picture to use if the side walk is missing. height: how tall to draw it.
@@ -2751,7 +2752,9 @@ class Game:
         animations = {"right": right, "left": mirror_frames(right),
                       "up_right": None, "up_left": None, "down_right": None, "down_left": None}
         for direction in ["up", "down"]:
-            frames = load_animation(sheets[direction], frame_count, height)
+            # Change 185: some monsters look smaller walking up or down than sideways, so those views are drawn a
+            # bit bigger (up_down_scale, from VERTICAL_WALK_SCALE in settings.py)
+            frames = load_animation(sheets[direction], frame_count, round(height * up_down_scale))
             if len(frames) > 0:
                 animations[direction + "_right"] = frames
                 animations[direction + "_left"] = mirror_frames(frames)

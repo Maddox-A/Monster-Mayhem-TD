@@ -276,6 +276,8 @@ MONSTER_TYPES = {
 # Change 158: Flyer health 400 -> 250 and speed 3 -> 2.5 - with the long-range air towers now expensive (change
 # 155), the Flyer waves couldn't be stopped (they crossed a tower's range in about a second). Still tougher than
 # a Grunt and faster than the ground monsters, so it keeps its role.
+# Change 185: monsters that look smaller walking up or down than sideways are drawn a bit bigger in those two views
+VERTICAL_WALK_SCALE = {"Runner": 1.2}
 # Grunt = the standard monster. Tank = very high health, slow. Flyer = flies, faster.
 # Splitter = splits into Splitlings when beaten. Runner = very low health, extremely fast (gallops).
 # Boss = about 2x a human, slams the ground.
