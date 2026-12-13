@@ -2825,10 +2825,38 @@ class Game:
                 return
 
         # 3. Click something placed to show its range / info, click anywhere else to hide it
-        self.selected = self.get_tower_at(pos)
+        self.selected = self.get_next_tower_at(pos)
         for thing in self.spikes + self.barriers:
             if distance_between(pos[0], pos[1], thing.x, thing.y) <= PATH_RADIUS + 10:
                 self.selected = thing
+
+    def get_towers_at(self, pos):
+        """Every tower the mouse is on, nearest to the mouse first (change 169). A simple insertion sort."""
+        found = []                      # (distance, tower) pairs
+        for tower in self.towers:
+            if tower.is_clicked(pos):
+                middle = tower.get_click_middle()
+                distance = distance_between(pos[0], pos[1], middle[0], middle[1])
+                place = len(found)
+                while place > 0 and found[place - 1][0] > distance:
+                    place = place - 1
+                found.insert(place, (distance, tower))
+        towers = []
+        for pair in found:
+            towers.append(pair[1])
+        return towers
+
+    def get_next_tower_at(self, pos):
+        """Change 169: clicking where towers overlap. The nearest tower is chosen first; clicking the same spot
+        again chooses the next one under it, and so on round the list, so a tower hidden behind another can
+        always be reached. None if the mouse isn't on a tower."""
+        towers = self.get_towers_at(pos)
+        if len(towers) == 0:
+            return None
+        if self.selected in towers:
+            number = towers.index(self.selected)
+            return towers[(number + 1) % len(towers)]
+        return towers[0]
 
     def get_tower_at(self, pos):
         """The player's tower the mouse is on, or None. If it is on more than one (towers built very close
