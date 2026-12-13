@@ -2029,7 +2029,6 @@ class Game:
         self.make_icons()
         self.selected = None            # the thing whose range / info is showing
         self.dragging = None            # name of the defence being dragged, or None
-        self.barrier_direction = 0      # which of the 4 barrier pictures to use
         self.menu_open = True
         self.ground_mask = None
         self.path_mask = None
@@ -2246,8 +2245,6 @@ class Game:
             self.next_speed()                   # fast forward: 1x -> 2x -> 4x
         elif TEST_BUTTONS and self.click_spawn_buttons(event):
             pass                        # a monster was spawned, so the click isn't used for towers
-        elif event.type == pygame.MOUSEWHEEL:
-            self.turn_barrier()
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             self.handle_click(event.pos)
         elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
@@ -2278,9 +2275,6 @@ class Game:
             return True
         if key == pygame.K_t:
             self.change_target_mode()
-            return True
-        if key == pygame.K_r:
-            self.turn_barrier()
             return True
         if TEST_BUTTONS and key == pygame.K_n:
             self.skip_to_next_wave()                # TEST KEY
@@ -2717,9 +2711,36 @@ class Game:
         # (Change 145: towers CAN go under the next-wave panel now - it fades away when you need to see them)
         return False
 
-    def turn_barrier(self):
-        if self.dragging == "Barrier":
-            self.barrier_direction = (self.barrier_direction + 1) % 4
+    def get_barrier_direction(self, x, y):
+        """Which of the 4 barrier pictures fits across the path at (x, y) (change 157 - it used to be turned by
+        hand with R). The barrier goes at right angles to the way the path goes there: a path going up and down
+        gets a flat (horizontal) barrier, a path going left and right gets an upright (vertical) one, and on the
+        bends a diagonal one.
+        Pictures: 0 = horizontal, 1 = diagonal "/", 2 = vertical, 3 = diagonal "\"."""
+        # 1. The point on the path nearest to (x, y) (a linear search through the path's points)
+        nearest = 0
+        nearest_distance = -1
+        for i in range(len(self.path)):
+            distance = distance_between(x, y, self.path[i][0], self.path[i][1])
+            if nearest_distance < 0 or distance < nearest_distance:
+                nearest = i
+                nearest_distance = distance
+        # 2. Which way the path goes there: from the point before it to the point after it
+        before = self.path[max(nearest - 1, 0)]
+        after = self.path[min(nearest + 1, len(self.path) - 1)]
+        path_x = after[0] - before[0]
+        path_y = after[1] - before[1]
+        # 3. The barrier's angle is at right angles to that (0-180 degrees, 0 = flat, 90 = upright)
+        angle = math.degrees(math.atan2(path_x, -path_y)) % 180
+        # 4. The picture with the closest angle: 0 -> 0 degrees, 3 -> 45, 2 -> 90, 1 -> 135
+        picture_angles = [(0, 0), (3, 45), (2, 90), (1, 135), (0, 180)]
+        best = 0
+        best_difference = 999
+        for picture, picture_angle in picture_angles:
+            if abs(angle - picture_angle) < best_difference:
+                best = picture
+                best_difference = abs(angle - picture_angle)
+        return best
 
     def handle_build_click(self, pos):
         # 1. The tab opens / closes the menu
@@ -2770,7 +2791,10 @@ class Game:
             if not self.get_menu_rect().collidepoint(pos):
                 self.play_sound("nope")
             return
-        new_thing = self.player.place(name, x, y, self.barrier_direction)      # build it on the player's side
+        direction = 0
+        if name == "Barrier":
+            direction = self.get_barrier_direction(x, y)        # across the path (change 157)
+        new_thing = self.player.place(name, x, y, direction)     # build it on the player's side
         self.selected = new_thing               # show its range / info straight away
         x = new_thing.x
         y = new_thing.y
@@ -3897,8 +3921,8 @@ class Game:
                 pygame.draw.circle(self.screen, RED, (x, y), BASE_RADIUS, 3)
 
         if name == "Barrier":
-            picture = self.tower_pictures["Barrier"]["pictures"][self.barrier_direction].copy()
-            draw_text(self.screen, "R / scroll = turn", 24, WHITE, (x, y - 60))
+            # it turns by itself to go across the path under the mouse (change 157)
+            picture = self.tower_pictures["Barrier"]["pictures"][self.get_barrier_direction(x, y)].copy()
         else:
             picture = self.icons[name].copy()
         picture.set_alpha(190)          # slightly see-through until it's placed
@@ -4602,7 +4626,7 @@ class Game:
         draw_pixel_text(panel, "CONTROLS", 36, YELLOW, (rect.width // 2, 28))
         lines = [("1 - 8", "Pick a defence, click to build"), ("Right click", "Cancel"),
                  ("Space", "Start wave / call it early"), ("F", "Fast forward"),
-                 ("Q  W  E", "Meteor, Frost Nova, Bounty"), ("T", "Change what a tower aims at"),
+                 ("Q  W  E", "Meteor, Frost Nova, Bounty (3 each)"), ("T", "Change what a tower aims at"),
                  ("P", "Pause"), ("D", "Damage numbers on/off"), ("H", "Show / hide this")]
         y = 66
         for keys, meaning in lines:
