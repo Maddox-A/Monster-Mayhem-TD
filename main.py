@@ -4779,7 +4779,24 @@ class Game:
             selected = number == 0 and self.aiming
             ability.draw(self.screen, ability.rect.collidepoint(mouse), selected)
             if ability.rect.collidepoint(mouse):
-                draw_pixel_text(self.screen, ability.name, 20, WHITE, (ability.rect.centerx + 40, ability.rect.y - 16))
+                self.draw_ability_tooltip(ability)
+
+    def draw_ability_tooltip(self, ability):
+        """Change 167: a little box above a hero power while the mouse is on it, saying what it does, how long it
+        takes to recharge and how many uses are left."""
+        lines = [ability.name + "  (" + ability.key_name + ")"] + ABILITY_INFO[ability.name]
+        lines.append("Recharge: " + str(ability.cooldown // FPS) + "s   Uses left: " + str(ability.uses_left))
+        width = 330
+        box = pygame.Rect(ability.rect.x, ability.rect.y - 22 - len(lines) * 24, width, len(lines) * 24 + 12)
+        draw_pixel_panel(self.screen, box, (25, 18, 40, 240))
+        y = box.y + 20
+        for number in range(len(lines)):
+            if number == 0:
+                colour = YELLOW
+            else:
+                colour = WHITE
+            draw_pixel_text(self.screen, lines[number], 18, colour, (box.centerx, y))
+            y = y + 24
 
     def draw_meteor_aim(self):
         """While aiming the meteor: a red target circle follows the mouse."""
