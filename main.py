@@ -3745,6 +3745,11 @@ class Game:
             pygame.draw.rect(self.screen, (135, 140, 145), (card.x + 6, card.y + 7, card.width - 12, 82), border_radius=6)
             icon = self.card_icons[name]
             self.screen.blit(icon, icon.get_rect(center=(card.centerx, card.y + 48)))
+            # Change 141: the number key that picks this card (1 for the first card, 2 for the next...)
+            badge = pygame.Rect(card.right - 22, card.y + 3, 19, 19)
+            pygame.draw.rect(self.screen, (25, 25, 25), badge, border_radius=5)
+            pygame.draw.rect(self.screen, YELLOW, badge, 1, border_radius=5)
+            draw_pixel_text(self.screen, str(number + 1), 16, YELLOW, badge.center)
             draw_text(self.screen, name, 24, WHITE, (card.centerx, card.y + 102))
             if affordable:
                 draw_text(self.screen, str(TOWER_TYPES[name]["cost"]), 26, YELLOW, (card.centerx, card.y + 126))
