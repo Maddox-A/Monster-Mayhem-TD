@@ -1367,6 +1367,8 @@ class Board:
             else:
                 still_walking.append(monster)
         self.monsters = still_walking
+        if self.game.tutorial is not None and self.health < TUTORIAL_MIN_HEALTH:
+            self.health = TUTORIAL_MIN_HEALTH           # the tutorial can't be lost (change 178)
         if self.health <= 0:
             self.health = 0
             self.game_over = True
@@ -1838,8 +1840,12 @@ class WaveManager:
     """Keeps track of the waves: which wave it is, which monsters are still to come out of the entrance
     portal in this wave (a queue - first in, first out), and when the next one comes out."""
 
-    def __init__(self, multiplier):
-        """multiplier: from DIFFICULTIES (1 = Easy, 2 = Medium, 3 = Hard)."""
+    def __init__(self, multiplier, wave_list=None):
+        """multiplier: from DIFFICULTIES (1 = Easy, 2 = Medium, 3 = Hard). wave_list: the waves to play
+        (change 178: the tutorial has its own 10 waves) - the normal 50 WAVES if none is given."""
+        if wave_list is None:
+            wave_list = WAVES
+        self.wave_list = wave_list
         self.multiplier = multiplier
         self.wave_number = 0            # 0 = the first wave hasn't started yet
         self.queue = []                 # names of the monsters still to come out this wave, in order
@@ -1848,8 +1854,12 @@ class WaveManager:
         self.banner_timer = 0           # frames left of showing "Wave 4 - Runners appear!"
         self.special = ""               # the current wave's special name (or the AI's message)
 
+    def total(self):
+        """How many waves there are in this game (50, or 10 in the tutorial)."""
+        return len(self.wave_list)
+
     def has_more_waves(self):
-        return self.wave_number < len(WAVES)
+        return self.wave_number < len(self.wave_list)
 
     def get_special(self):
         """The special name of the current wave (e.g. "Runner rush"), or "" if it hasn't got one."""
@@ -1861,7 +1871,7 @@ class WaveManager:
         if not self.has_more_waves():
             return
         self.wave_number = self.wave_number + 1
-        wave = WAVES[self.wave_number - 1]
+        wave = self.wave_list[self.wave_number - 1]
         self.queue = make_wave_queue(wave, get_wave_multiplier(self.wave_number, self.multiplier))
         self.special = wave[len(WAVE_MONSTER_ORDER)]
         self.spawn_timer = 1            # the first monster comes out on the very next frame
@@ -1885,6 +1895,245 @@ class WaveManager:
 
 
 # ---------- Main game class ----------
+
+class Tutorial:
+    """Change 178: the guide for the tutorial. It is a list of steps. Each step shows a message, and most of them
+    grey out the screen except for the place you have to click (a circle or a box). The tutorial only lets you
+    click or build where the step points - so it can't go wrong - until the last 5 waves, which are free play.
+    The kinds of step: "info" (click to carry on), "place" (build a tower in the circle), "start_wave",
+    "wave" (watch the wave), "click_tower", "upgrade", "ability" (use a hero power) and "free" (play on your own)."""
+
+    def __init__(self, game):
+        self.step_number = 0
+        self.tower = None                   # the first tower the player builds (used in the later steps)
+        self.free = False                   # True for the last 5 waves
+        self.steps = self.make_steps()
+
+    def make_steps(self):
+        """All the steps, in order. region: where to point at - ("circle", x, y, radius) or the name of a part of
+        the screen: "hud", "wave_button", ("card", tower name), ("ability", number), "tower", "upgrade"."""
+        spot = TUTORIAL_SPOTS
+        steps = [
+            {"kind": "info", "text": ["Welcome to Monster Mayhem TD!",
+                                      "Monsters come out of the glowing START portal and walk along the path",
+                                      "to the exit. Build defences to stop them before they get there."]},
+            {"kind": "info", "region": ["hud"], "text": ["This is your top bar: your HEALTH on the left and your",
+                                                         "CRYSTALS (your money) next to it. Monsters that reach the exit",
+                                                         "take away health. This tutorial can't be lost - the real game can!"]},
+            {"kind": "place", "tower": "Standard", "region": [("circle", spot["Standard"][0], spot["Standard"][1], 48),
+                                                              ("card", "Standard")],
+             "text": ["Let's build your first tower. Drag the STANDARD tower (card 1, or press 1)",
+                      "to the glowing circle and click to put it down.",
+                      "Anywhere else turns red - that's the only place for now."]},
+            {"kind": "start_wave", "wave": 1, "region": ["wave_button"],
+             "text": ["Now click START WAVE (or press Space) to send the first monsters."]},
+            {"kind": "wave", "wave": 1, "text": ["Your tower shoots monsters that come into its range (the circle).",
+                                                  "Every monster you beat gives you crystals. Watch!"]},
+            {"kind": "click_tower", "region": ["tower"], "text": ["Click your tower to open its box."]},
+            {"kind": "upgrade", "region": ["upgrade"],
+             "text": ["Upgrades make a tower stronger. Each tower has 2 paths with 2 tiers -",
+                      "the little boxes turn green as you buy them. Buy the first upgrade now.",
+                      "(SELL gives back 70% of what you spent. Press T to change what it aims at.)"]},
+            {"kind": "info", "text": ["CONTROLS:  1-8 = pick a defence    Space = start wave    F = fast forward",
+                                      "P = pause    T = change what a tower aims at    H = help    Esc = menu",
+                                      "Q / W / E = hero powers.  Right click cancels.",
+                                      "A number on a card turns RED when you can't afford that tower."]},
+            {"kind": "place", "tower": "Splash", "region": [("circle", spot["Splash"][0], spot["Splash"][1], 48),
+                                                             ("card", "Splash")],
+             "text": ["Now the SPLASH tower (card 2). Its explosions hurt groups of monsters,",
+                      "and it can shoot FLYING monsters. Build it in the circle."]},
+            {"kind": "start_wave", "wave": 2, "region": ["wave_button"], "text": ["Start wave 2."]},
+            {"kind": "wave", "wave": 2, "text": ["Good! More monsters each wave. Keep watching."]},
+            {"kind": "place", "tower": "Spikes", "region": [("circle", spot["Spikes"][0], spot["Spikes"][1], 45),
+                                                            ("card", "Spikes")],
+             "text": ["SPIKES (card 7) go ON the path and hurt every monster that walks over them",
+                      "(they last 10 monsters). You can put spikes on top of each other for more damage.",
+                      "BARRIERS (card 8) block the path until broken - but Flyers fly right over both!"]},
+            {"kind": "start_wave", "wave": 3, "region": ["wave_button"], "text": ["Start wave 3."]},
+            {"kind": "wave", "wave": 3, "text": ["Spikes and towers working together. Nice."]},
+            {"kind": "info", "text": ["Coming up: a FLYER! Flyers fly over the path, so only some towers can shoot them:",
+                                      "SPLASH, POISON and the SNIPER. Standard and Slowing towers can't reach them!",
+                                      "The panel at the bottom warns you a few waves before Flyers arrive."]},
+            {"kind": "start_wave", "wave": 4, "region": ["wave_button"], "text": ["Start wave 4 (Runners are fast and weak)."]},
+            {"kind": "ability", "number": 1, "region": [("ability", 1)],
+             "text": ["HERO POWERS (bottom left) - each has a cooldown and only 3 uses per game:",
+                      "Q Meteor Strike - a big explosion where you click    W Frost Nova - slows ALL monsters",
+                      "E Bounty - double crystals for 10 seconds. Click FROST NOVA now (or press W)."]},
+            {"kind": "wave", "wave": 4, "text": ["Frost Nova slowed everything down. Save your powers for tough moments!"]},
+            {"kind": "start_wave", "wave": 5, "region": ["wave_button"], "text": ["Start wave 5 - here comes the Flyer."]},
+            {"kind": "wave", "wave": 5, "text": ["Your Splash tower can shoot it. A Standard tower alone could not."]},
+            {"kind": "info", "text": ["STARS: when you beat ALL the waves, you get 3 stars for finishing with 80+ health,",
+                                      "2 stars for 40+ health and 1 star for less. In the real game that's 50 waves!",
+                                      "Between waves you earn crystals - spend them on new towers and upgrades.",
+                                      "Now it's YOUR turn! Build what you like and beat the last 5 waves."]},
+            {"kind": "free", "text": ["Your turn! Build, upgrade and use hero powers however you like. Start the waves yourself."]},
+        ]
+        return steps
+
+    def current(self):
+        if self.step_number >= len(self.steps):
+            return None
+        return self.steps[self.step_number]
+
+    def advance(self, game):
+        self.step_number = self.step_number + 1
+        game.play_sound("pick")
+        step = self.current()
+        if step is not None and step["kind"] == "free":
+            self.free = True
+        if step is not None and step["kind"] == "click_tower":
+            game.selected = None            # (a new tower is chosen when it's built - the player has to click it)
+
+    def get_regions(self, game):
+        """The places the current step points at, as a list of ("circle", x, y, radius) or ("rect", Rect)."""
+        step = self.current()
+        regions = []
+        if step is None or "region" not in step:
+            return regions
+        for name in step["region"]:
+            if isinstance(name, tuple) and name[0] == "circle":
+                regions.append(name)
+            elif isinstance(name, tuple) and name[0] == "card":
+                number = game.get_menu_order().index(name[1])
+                regions.append(("rect", game.get_card_rect(number)))
+            elif isinstance(name, tuple) and name[0] == "ability":
+                regions.append(("rect", game.abilities[name[1]].rect))
+            elif name == "hud":
+                regions.append(("rect", pygame.Rect(0, 0, WIDTH, HUD_HEIGHT)))
+            elif name == "wave_button":
+                regions.append(("rect", game.wave_button.rect))
+            elif name == "tower" and self.tower is not None:
+                regions.append(("circle", self.tower.x, self.tower.y - 8, 40))
+            elif name == "upgrade":
+                panel = game.get_panel_rect()
+                if panel is not None:
+                    regions.append(("rect", game.get_upgrade_button(panel, 0)))
+        return regions
+
+    def in_region(self, region, pos):
+        if region[0] == "circle":
+            return distance_between(pos[0], pos[1], region[1], region[2]) <= region[3]
+        return region[1].collidepoint(pos)
+
+    def allows_place(self, game, name, x, y):
+        """Can the player put this defence here? Only where a "place" step points (or anywhere in free play)."""
+        step = self.current()
+        if self.free or step is None:
+            return True
+        if step["kind"] != "place" or name != step["tower"]:
+            return False
+        for region in self.get_regions(game):
+            if region[0] == "circle" and distance_between(x, y, region[1], region[2]) <= region[3]:
+                return True
+        return False
+
+    def handle_event(self, game, event):
+        """Called for every click and key press in the game. Returns True if the tutorial dealt with it (so the
+        game ignores it): info steps carry on when clicked, and clicks away from the pointed-at place are blocked."""
+        step = self.current()
+        if step is None or self.free or step["kind"] == "wave":
+            return False
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            if step["kind"] == "info":
+                self.advance(game)
+                return True
+            for region in self.get_regions(game):
+                if self.in_region(region, event.pos):
+                    return False
+            if game.dragging is not None and step["kind"] == "place":
+                return False                # (dropping the tower - can_place decides if it is allowed)
+            game.play_sound("nope")
+            return True
+        if event.type == pygame.KEYDOWN:
+            if event.key == pygame.K_ESCAPE:
+                return False
+            if step["kind"] == "info":
+                if event.key in [pygame.K_SPACE, pygame.K_RETURN]:
+                    self.advance(game)
+                return True
+            allowed = []
+            if step["kind"] == "place":
+                allowed = [pygame.K_1 + game.get_menu_order().index(step["tower"])]
+            elif step["kind"] == "start_wave":
+                allowed = [pygame.K_SPACE]
+            elif step["kind"] == "ability":
+                allowed = [[pygame.K_q, pygame.K_w, pygame.K_e][step["number"]]]
+            if event.key in allowed:
+                return False
+            return True
+        return False
+
+    def update(self, game):
+        """Every frame: has the player done what the current step asks? If so, go on to the next step."""
+        step = self.current()
+        if step is None:
+            return
+        kind = step["kind"]
+        if kind == "place":
+            for tower in game.player.towers + game.player.spikes:
+                if getattr(tower, "kind", "Spikes") == step["tower"]:
+                    if self.tower is None and step["tower"] == "Standard":
+                        self.tower = tower
+                    self.advance(game)
+                    break
+        elif kind == "start_wave":
+            if game.waves.wave_number >= step["wave"]:
+                self.advance(game)
+        elif kind == "wave":
+            if game.waves.wave_number >= step["wave"] and not game.wave_is_running():
+                self.advance(game)
+        elif kind == "click_tower":
+            if game.selected is self.tower:
+                self.advance(game)
+        elif kind == "upgrade":
+            if self.tower is not None and len(self.tower.upgrades) >= 1:
+                self.advance(game)
+        elif kind == "ability":
+            if game.abilities[step["number"]].uses_left < ABILITY_MAX_USES:
+                self.advance(game)
+
+    def draw(self, game):
+        """The greyed-out screen with the pulsing ring round the place to click, and the message box."""
+        step = self.current()
+        if step is None:
+            return
+        screen = game.screen
+        regions = self.get_regions(game)
+        if len(regions) > 0:
+            dark = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+            dark.fill((0, 0, 0, 150))
+            for region in regions:
+                if region[0] == "circle":
+                    pygame.draw.circle(dark, (0, 0, 0, 0), (region[1], region[2]), region[3])
+                else:
+                    pygame.draw.rect(dark, (0, 0, 0, 0), region[1].inflate(10, 10), border_radius=8)
+            screen.blit(dark, (0, 0))
+            pulse = 3 + int(3 * math.sin(pygame.time.get_ticks() / 150))
+            for region in regions:
+                if region[0] == "circle":
+                    pygame.draw.circle(screen, YELLOW, (region[1], region[2]), region[3] + pulse, 3)
+                else:
+                    pygame.draw.rect(screen, YELLOW, region[1].inflate(10 + 2 * pulse, 10 + 2 * pulse), 3, border_radius=8)
+        # the message box: at the top, or lower down if the top is where the player has to click
+        lines = step["text"]
+        height = 28 + 28 * len(lines) + 14
+        box = pygame.Rect((WIDTH - 180 - 840) // 2, 60, 840, height)
+        for region in regions:
+            if region[0] == "circle":
+                area = pygame.Rect(region[1] - region[3], region[2] - region[3], region[3] * 2, region[3] * 2)
+            else:
+                area = region[1]
+            if box.colliderect(area):
+                box.y = HEIGHT - 70 - height - 90
+        draw_pixel_panel(screen, box, (22, 16, 40, 235))
+        y = box.y + 28
+        for line in lines:
+            draw_pixel_text(screen, line, 20, WHITE, (box.centerx, y))
+            y = y + 28
+        if step["kind"] == "info" and (pygame.time.get_ticks() // 500) % 2 == 0:
+            draw_pixel_text(screen, "Click to continue", 18, YELLOW, (box.centerx, box.bottom - 12))
+        draw_pixel_text(screen, "TUTORIAL", 16, (170, 170, 220), (box.x + 50, box.y + 12))
+
 
 class Game:
     def __init__(self):
@@ -1961,6 +2210,12 @@ class Game:
 
         # Quit pop-up
         self.show_quit_popup = False
+        self.tutorial = None                # the Tutorial guide while the tutorial is being played (change 178)
+        self.show_tutorial_popup = False    # "Do you want to play the tutorial first?"
+        self.tutorial_button = Button(75, 515, 210, 60, "Tutorial", (120, 70, 160))
+        self.tutorial_quit_button = Button(WIDTH // 2 - 130, 560, 260, 64, "Quit", RED)
+        self.tutorial_quote = ""            # the motivational line at the end of the tutorial
+        self.coins_earned = 0
         # Save slots pop-up (change 174): None, "save" (pick a slot to save the game in) or "load" (continue a saved
         # game or start a new one)
         self.slot_popup = None
@@ -2183,6 +2438,18 @@ class Game:
             if event.type == pygame.QUIT:
                 self.quit()
 
+            # While the tutorial question is open, only Yes and No work (change 178)
+            if self.show_tutorial_popup:
+                if self.yes_button.is_clicked(event):
+                    self.show_tutorial_popup = False
+                    self.start_tutorial()
+                elif self.no_button.is_clicked(event):
+                    self.show_tutorial_popup = False
+                    self.change_screen("map_select")
+                elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                    self.show_tutorial_popup = False
+                continue
+
             # While the save slots pop-up is open, only it can be used (change 174)
             if self.slot_popup is not None:
                 self.handle_slot_event(event)
@@ -2216,7 +2483,8 @@ class Game:
                 if self.save_button.is_clicked(event):
                     # Save: in a Solo game it opens the save slots, anywhere else it just closes (change 174)
                     self.show_settings = False
-                    if self.state == "playing" and self.selected_mode == "Solo" and not self.is_finished():
+                    if (self.state == "playing" and self.selected_mode == "Solo" and not self.is_finished()
+                            and self.tutorial is None):
                         self.open_slot_popup("save")
                 elif self.close_settings_button.is_clicked(event):
                     self.show_settings = False
@@ -2255,7 +2523,11 @@ class Game:
 
             elif self.state == "main_menu":
                 if self.battle_button.is_clicked(event):
-                    self.change_screen("map_select")
+                    # Play the tutorial first? (only asked until the tutorial has been completed once)
+                    if "tutorial" in self.save_data["achievements"]:
+                        self.change_screen("map_select")
+                    else:
+                        self.show_tutorial_popup = True
                 elif self.towers_button.is_clicked(event):
                     self.change_screen("towers_info")
                 elif self.store_button.is_clicked(event):
@@ -2287,6 +2559,8 @@ class Game:
                             self.selected_mode = button.text
                 if self.back_button.is_clicked(event):
                     self.change_screen("main_menu")
+                elif self.tutorial_button.is_clicked(event):
+                    self.start_tutorial()
                 elif self.start_button.is_clicked(event):
                     # Continue a saved game, or start a new one? (change 174 - only asked if this map has saves)
                     if self.selected_mode == "Solo" and self.count_saved_games(self.selected_map) > 0:
@@ -2306,6 +2580,10 @@ class Game:
             self.watching_ai = not self.watching_ai
             return
         if self.is_finished():
+            if self.tutorial is not None:
+                if self.tutorial_quit_button.is_clicked(event):
+                    self.change_screen("main_menu")
+                return
             # Game over: only the Main Menu button works
             if self.game_over_button.is_clicked(event):
                 self.change_screen("main_menu")
@@ -2313,6 +2591,8 @@ class Game:
                 self.history_return = "playing"
                 self.change_screen("history")
             return
+        if self.tutorial is not None and self.tutorial.handle_event(self, event):
+            return                          # the tutorial used the click or key press (change 178)
         if event.type == pygame.KEYDOWN and event.key == pygame.K_p:
             self.paused = not self.paused
             return
@@ -2429,8 +2709,17 @@ class Game:
                 return path
         return DEFAULT_PATH
 
-    def start_game(self):
-        """Sets up a new game with the chosen map and difficulty."""
+    def start_tutorial(self):
+        """Change 178: starts the tutorial - the tutorial map, Easy, Solo, its own 10 waves and a guide that tells
+        you where to click (see the Tutorial class)."""
+        self.selected_map = TUTORIAL_MAP
+        self.selected_mode = "Solo"
+        self.selected_difficulty = "Easy"
+        self.start_game(tutorial=True)
+
+    def start_game(self, tutorial=False):
+        """Sets up a new game with the chosen map and difficulty (or the tutorial if tutorial is True)."""
+        self.tutorial = None
         # A fresh side for the player: no monsters, no defences (health and crystals are set just below)
         self.player = Board(self)
         if self.selected_map < len(self.map_paths):
@@ -2445,7 +2734,11 @@ class Game:
         self.path = smooth_path(self.get_map_path(), PATH_SMOOTHING)
         self.game_over = False
         self.monsters = []              # the monsters come in waves - the player starts the first one
-        self.waves = WaveManager(DIFFICULTIES[self.selected_difficulty]["multiplier"])
+        if tutorial:
+            self.waves = WaveManager(DIFFICULTIES[self.selected_difficulty]["multiplier"], TUTORIAL_WAVES)
+            self.crystals = TUTORIAL_START_CRYSTALS
+        else:
+            self.waves = WaveManager(DIFFICULTIES[self.selected_difficulty]["multiplier"])
         self.wave_was_running = False   # (so the wave income is paid at the moment a wave ends)
         self.last_paid_wave = 0         # the last wave whose income has been paid (each wave pays only once)
         self.income_message = ""        # e.g. "Wave 3 complete! +130 crystals"
@@ -2495,6 +2788,9 @@ class Game:
         # Game feel, hero powers and stats back to the start, and the weather for this map
         self.reset_extras()
         self.shown_crystals = self.crystals
+        if tutorial:
+            self.tutorial = Tutorial(self)
+            self.help_timer = 0             # (the tutorial teaches the controls itself)
         kinds = ["fireflies", "sand", "snow"]
         counts = [28, 70, 110]
         if self.selected_map < len(kinds):
@@ -2752,6 +3048,8 @@ class Game:
         board: whose side it's for - None means the player's (then the menu and buttons on the screen are in
         the way too). The AI rival passes its own Board: only the map and its own defences matter for it."""
         for_player = board is None
+        if for_player and self.tutorial is not None and not self.tutorial.allows_place(self, name, x, y):
+            return False                    # the tutorial only lets you build where it points (change 178)
         if for_player:
             board = self.player
         if TOWER_TYPES[name]["placed_on"] == "path":
@@ -3143,6 +3441,8 @@ class Game:
 
         if self.slot_popup is not None:
             self.draw_slot_popup()
+        if self.show_tutorial_popup:
+            self.draw_tutorial_popup()
 
         # The pop-up is drawn last so it appears on top of everything
         if self.show_quit_popup:
@@ -3713,6 +4013,48 @@ class Game:
         if self.slot_message != "":
             draw_pixel_text(self.screen, self.slot_message, 24, (255, 120, 90), (WIDTH // 2, 512))
 
+    def draw_tutorial_popup(self):
+        """Change 178: "Do you want to play a tutorial first?" with Yes / No."""
+        overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 150))
+        self.screen.blit(overlay, (0, 0))
+        pygame.draw.rect(self.screen, DARK_GREY, self.popup_rect, border_radius=16)
+        pygame.draw.rect(self.screen, WHITE, self.popup_rect, 4, border_radius=16)
+        draw_pixel_text(self.screen, "Play the tutorial first?", 48, WHITE, (WIDTH // 2, HEIGHT // 2 - 60))
+        draw_pixel_text(self.screen, "10 easy waves that show you everything", 24, YELLOW, (WIDTH // 2, HEIGHT // 2 - 20))
+        self.yes_button.draw(self.screen)
+        self.no_button.draw(self.screen)
+
+    def finish_tutorial(self):
+        """The tutorial was beaten: the achievement and a bonus of coins for the Store (the first time only).
+        Nothing from the tutorial goes in the history, best waves or save slots."""
+        self.play_sound("win")
+        self.coins_earned = 0
+        if "tutorial" not in self.save_data["achievements"]:
+            self.coins_earned = TUTORIAL_COINS
+            self.save_data["coins"] = self.save_data["coins"] + TUTORIAL_COINS
+        self.unlock("tutorial")
+        self.tutorial_quote = TUTORIAL_QUOTES[random.randrange(len(TUTORIAL_QUOTES))]
+        self.save()
+
+    def draw_tutorial_end(self):
+        """The end of the tutorial: a motivational line, the coins won and a Quit button back to the menu."""
+        overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 170))
+        self.screen.blit(overlay, (0, 0))
+        panel = pygame.Rect(WIDTH // 2 - 430, 150, 860, 440)
+        draw_pixel_panel(self.screen, panel, (30, 20, 50, 245))
+        draw_pixel_text(self.screen, "TUTORIAL COMPLETE!", 64, YELLOW, (WIDTH // 2, 210))
+        for number in range(3):
+            self.screen.blit(self.star_picture, self.star_picture.get_rect(center=(WIDTH // 2 - 80 + number * 80, 300)))
+        y = 380
+        for line in wrap_text(self.tutorial_quote, 48):
+            draw_pixel_text(self.screen, line, 26, WHITE, (WIDTH // 2, y))
+            y = y + 36
+        if self.coins_earned > 0:
+            draw_pixel_text(self.screen, "+" + str(self.coins_earned) + " coins for the Store!", 28, YELLOW, (WIDTH // 2, 480))
+        self.tutorial_quit_button.draw(self.screen)
+
     def draw_quit_popup(self):
         """Darkens the screen and shows Are you sure? with Yes / No."""
         overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
@@ -3780,6 +4122,7 @@ class Game:
         self.help_close_button.draw(self.screen)
 
     def draw_map_select(self):
+        self.tutorial_button.draw(self.screen, can_hover=not self.show_quit_popup)
         # Same blood moon background as the main menu, made darker
         self.screen.blit(self.menu_background, (0, 0))
         self.screen.blit(self.dark_shade, (0, 0))
@@ -4202,6 +4545,10 @@ class Game:
         draw_outlined_text(self.screen, "Tab = watch the AI", 18, (210, 210, 210), (x + width // 2, y + height - 24))
 
     def draw_game_over(self, can_hover):
+        if self.tutorial is not None:
+            if self.is_finished():
+                self.draw_tutorial_end()
+            return
         """The results screen: the result, stars that pop in one by one, stats that count up, the MVP tower."""
         if not self.is_finished():
             return
@@ -4316,6 +4663,8 @@ class Game:
         self.draw_abilities()
         self.draw_wave_preview()
         self.draw_combo()
+        if self.tutorial is not None and not self.is_finished():
+            self.tutorial.draw(self)
         if self.dragging is not None:
             self.draw_dragged()
         if self.aiming:
@@ -4526,7 +4875,7 @@ class Game:
 
     def get_wave_text(self):
         """e.g. "Wave 4/50" for the top of the screen ("Wave 0/50" before the first wave)."""
-        return "Wave " + str(self.waves.wave_number) + "/" + str(len(WAVES))
+        return "Wave " + str(self.waves.wave_number) + "/" + str(self.waves.total())
 
     def draw_waves(self, can_hover):
         """The wave button (with the countdown and early bonus), a big banner when a wave starts, and the
@@ -4901,7 +5250,7 @@ class Game:
         counts = []
         if not self.waves.has_more_waves():
             return counts
-        wave = WAVES[self.waves.wave_number]
+        wave = self.waves.wave_list[self.waves.wave_number]
         multiplier = get_wave_multiplier(self.waves.wave_number + 1, self.waves.multiplier)
         for column in range(len(WAVE_MONSTER_ORDER)):
             name = WAVE_MONSTER_ORDER[column]
@@ -4947,7 +5296,7 @@ class Game:
         self.stats["frames"] = self.stats["frames"] + steps
 
         # The countdown to the next wave (only between waves, after the first one)
-        if running and self.can_start_wave() and self.waves.wave_number > 0:
+        if running and self.can_start_wave() and self.waves.wave_number > 0 and self.tutorial is None:
             if self.next_wave_timer is None:
                 # The wave has just ended
                 self.next_wave_timer = WAVE_COUNTDOWN
@@ -4985,6 +5334,8 @@ class Game:
 
         # The next-wave panel fades in or out (in real time, so it works when paused too)
         self.update_preview_fade()
+        if self.tutorial is not None and running:
+            self.tutorial.update(self)
 
         # Achievements that are just about how things are now
         if running:
@@ -5057,12 +5408,15 @@ class Game:
         # The game has just ended: save the best wave, play a jingle
         if self.is_finished():
             if self.end_timer == 0:
-                if self.player_won():
-                    self.play_sound("win")
+                if self.tutorial is not None:
+                    self.finish_tutorial()  # (the tutorial isn't saved as a game - change 178)
                 else:
-                    self.play_sound("lose")
-                self.save_best_wave()
-                self.award_coins()          # coins for the Store (change 150)
+                    if self.player_won():
+                        self.play_sound("win")
+                    else:
+                        self.play_sound("lose")
+                    self.save_best_wave()
+                    self.award_coins()          # coins for the Store (change 150)
             self.end_timer = self.end_timer + 1
 
     def player_won(self):
@@ -5381,9 +5735,9 @@ class Game:
                 air_towers = air_towers + 1
         for ahead in range(1, FLYER_WARNING_WAVES + 1):
             number = self.waves.wave_number + ahead
-            if number > len(WAVES):
+            if number > self.waves.total():
                 break
-            wave = WAVES[number - 1]
+            wave = self.waves.wave_list[number - 1]
             flyers = 0
             for column in range(len(WAVE_MONSTER_ORDER)):
                 if WAVE_MONSTER_ORDER[column] == "Flyer":
@@ -5438,7 +5792,7 @@ class Game:
             if self.player.health >= 40:
                 return 2
             return 1
-        return min(2, self.waves.wave_number * 3 // len(WAVES))
+        return min(2, self.waves.wave_number * 3 // self.waves.total())
 
     def get_mvp(self):
         """The tower that defeated the most monsters (None if no tower defeated any)."""

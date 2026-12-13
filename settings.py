@@ -681,6 +681,21 @@ ABILITY_MAX_USES = 3
 ARROW_PIXEL = 6                 # change 168: each square of the bouncing START arrow is this many pixels
 MUSIC_CHANNELS = 12              # change 176: channels 0-11 are only for the music (3 main loops, 4 wave layers, 5 Support layers)
 WAVES_PER_MUSIC_LEVEL = 10      # change 176: the music gets another layer every 10 waves
+# ---------- The tutorial (change 178) ----------
+# 10 waves that can't be lost, on the tutorial map. The first 5 waves are guided (the screen goes grey except where
+# you have to click); the last 5 are yours to play. The monsters in each wave: Grunt, Runner, Tank, Flyer, Splitter, Boss.
+TUTORIAL_MAP = 0                # the map number the tutorial is played on (0 = Night Meadow until the tutorial map is added)
+TUTORIAL_WAVES = [(3, 0, 0, 0, 0, 0, ""), (4, 0, 0, 0, 0, 0, ""), (5, 0, 0, 0, 0, 0, ""), (5, 2, 0, 0, 0, 0, "Runners appear"),
+                  (4, 2, 0, 1, 0, 0, "A Flyer!"), (6, 2, 0, 0, 0, 0, ""), (6, 3, 1, 0, 0, 0, "A Tank!"),
+                  (7, 3, 1, 2, 0, 0, ""), (8, 4, 2, 2, 1, 0, "A Splitter!"), (6, 3, 2, 2, 1, 1, "The Boss!")]
+# Where the tutorial tells you to build (x, y), for each tutorial map - checked to be free ground / on the path
+TUTORIAL_SPOTS = {"Standard": (600, 470), "Splash": (470, 470), "Spikes": (600, 583)}
+TUTORIAL_START_CRYSTALS = 500   # enough to place everything the tutorial asks for
+TUTORIAL_MIN_HEALTH = 30        # the tutorial can't be lost: health never goes below this
+TUTORIAL_COINS = 60             # coins for the Store for finishing the tutorial (once)
+TUTORIAL_QUOTES = ["Well done, monster hunter! Now it's your turn...",
+                   "You've got what it takes. The real monsters are waiting - go and show them!",
+                   "Great defending! Every expert started exactly here. Now go and win on your own!"]
 HISTORY_LENGTH = 10             # change 175: how many past games the History screen remembers
 SAVE_SLOTS = 3                  # change 174: saved games for each map
 # What each hero power says when you hover over its button (change 167)
@@ -811,7 +826,8 @@ MONSTER_NOTES = {"Grunt": "The main horde. Comes in big numbers to swamp your de
                  "Boss": "Massive. Stamps the ground and stuns towers near it."}
 
 # Achievements: (id, name, what you have to do)
-ACHIEVEMENTS = [("monster_mash", "Monster Mash", "Defeat your first monster"),
+ACHIEVEMENTS = [("tutorial", "Student of Mayhem", "Complete the tutorial"),
+                ("monster_mash", "Monster Mash", "Defeat your first monster"),
                 ("pest_control", "Pest Control", "Defeat 100 monsters in one game"),
                 ("giant_slayer", "Giant Slayer", "Defeat a Boss"),
                 ("not_today", "Not Today!", "Beat a wave without losing health"),
