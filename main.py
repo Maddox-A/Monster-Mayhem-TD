@@ -291,9 +291,11 @@ class Button:
             if selected:
                 pygame.draw.ellipse(surface, YELLOW, self.rect, 4)
         else:
-            pygame.draw.rect(surface, colour, self.rect, border_radius=12)
+            # Change 165: a chunky pixel-art box (dark border, light top/left edge, dark bottom/right edge)
+            # instead of a smooth rounded rectangle, to match the rest of the game
+            draw_pixel_panel(surface, self.rect, (colour[0], colour[1], colour[2], 255))
             if selected:
-                pygame.draw.rect(surface, YELLOW, self.rect, 4, border_radius=12)
+                pygame.draw.rect(surface, YELLOW, self.rect, 4)
         draw_text(surface, self.text, 36, WHITE, self.rect.center)
 
     def is_clicked(self, event):
@@ -4094,10 +4096,15 @@ class Game:
             icon = self.card_icons[name]
             self.screen.blit(icon, icon.get_rect(center=(card.centerx, card.y + 48)))
             # Change 141: the number key that picks this card (1 for the first card, 2 for the next...)
-            badge = pygame.Rect(card.right - 22, card.y + 3, 19, 19)
-            pygame.draw.rect(self.screen, (25, 25, 25), badge, border_radius=5)
-            pygame.draw.rect(self.screen, YELLOW, badge, 1, border_radius=5)
-            draw_pixel_text(self.screen, str(number + 1), 16, YELLOW, badge.center)
+            # Change 164: bigger and easier to read, and red when you can't afford it (yellow when you can)
+            badge = pygame.Rect(card.right - 27, card.y + 3, 24, 24)
+            if affordable:
+                badge_colour = YELLOW
+            else:
+                badge_colour = (255, 70, 70)
+            pygame.draw.rect(self.screen, (15, 15, 15), badge, border_radius=5)
+            pygame.draw.rect(self.screen, badge_colour, badge, 2, border_radius=5)
+            draw_pixel_text(self.screen, str(number + 1), 24, badge_colour, (badge.centerx, badge.centery + 1))
             draw_text(self.screen, name, 24, WHITE, (card.centerx, card.y + 102))
             if affordable:
                 draw_text(self.screen, str(TOWER_TYPES[name]["cost"]), 26, YELLOW, (card.centerx, card.y + 126))
