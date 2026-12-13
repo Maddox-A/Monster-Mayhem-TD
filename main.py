@@ -2547,6 +2547,13 @@ class Game:
                     if (self.state == "playing" and self.selected_mode == "Solo" and not self.is_finished()
                             and self.tutorial is None):
                         self.open_slot_popup("save")
+                    elif self.state == "playing" and self.selected_mode == "vs AI":
+                        # (change 187: saving is only for Solo games - tell the player instead of doing nothing)
+                        self.messages.append(FloatingText(WIDTH // 2, 300, "Saving isn't available against the AI",
+                                                          YELLOW, 36, 150))
+                    elif self.state == "playing" and self.tutorial is not None:
+                        self.messages.append(FloatingText(WIDTH // 2, 300, "The tutorial can't be saved",
+                                                          YELLOW, 36, 150))
                 elif self.close_settings_button.is_clicked(event):
                     self.show_settings = False
                 elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
