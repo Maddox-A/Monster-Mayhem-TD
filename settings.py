@@ -357,6 +357,10 @@ WAVES = [
 INCOME_MESSAGE_FRAMES = 150     # how long "Wave 3 complete! +130 crystals" shows (2.5 seconds)
 SPAWN_GAP = 40                  # frames between monsters coming out (on Easy) - divided by the multiplier,
                                 # so a Hard wave (3x the monsters) comes out 3x as fast and takes the same time
+# Change 158: warm-up waves - on Medium and Hard the extra monsters build up over the first waves: wave 1 has the
+# same number as Easy, then each wave adds this much to the multiplier until it reaches the difficulty's own
+# (Medium reaches 2x in wave 3, Hard reaches 3x in wave 5)
+WARM_UP_STEP = 0.5
 WAVE_BANNER_FRAMES = 150        # how long "Wave 4 - Runners appear!" shows in the middle of the screen (2.5 s)
 WAVE_BUTTON = (1050, 660, 150, 46)      # x, y, width, height of the "Start Wave" button (left of the speed button)
 # When a monster turns (e.g. from walking right to walking up), the old view fades out over the new one
@@ -435,31 +439,38 @@ FLASH_TIME = 6                  # frames the firing picture and bullet line stay
 RECOIL = 3                      # pixels a gun kicks back when it fires
 
 # Every defence. Range is in metres, fire_delay is frames between shots (60 frames = 1 second).
-# The numbers are a first guess - they will be balanced later. (Change 125: every range was made 1.5x bigger.)
-# (Change 133: every damage was made about 1.5x bigger, because the simulations showed towers falling behind.)
+# (Change 125: every range was made 1.5x bigger. Change 133: every damage was made about 1.5x bigger.)
+# Change 155: every defence costs more (a tester reached wave 25 and then didn't need to do anything). The start
+# crystals (DIFFICULTIES) only buy the basic towers - Standard, Splash, Slowing - and spikes / barriers. Poison,
+# Support and Sniper cost more than you start with, so they have to be saved up for.
+# Change 151: the Sniper costs the most (was 200) - it could be bought straight away in wave 1.
+# Change 153: Slowing, Poison and Splash made stronger so they are worth using (they were rarely picked):
+#   Splash damage 22 -> 28 (and a bigger explosion, SPLASH_RADIUS), Slowing damage 5 -> 8 and range 7.5 -> 8.5
+#   (and it slows for longer, SLOW_TIME), Poison damage 3 -> 5 (and its poison hurts more, POISON_TICK_DAMAGE
+#   and POISON_PERCENT, so it is good against tanky monsters even in late waves)
 TOWER_TYPES = {
-    "Standard": {"cost": 50, "range": 10, "damage": 15, "fire_delay": 30, "targets": "Ground",
+    "Standard": {"cost": 75, "range": 10, "damage": 15, "fire_delay": 30, "targets": "Ground",
                  "placed_on": "ground", "shot_colour": (255, 170, 40),
                  "description": "Basic single-target tower. Cheap, so it's a good first defence."},
-    "Splash": {"cost": 125, "range": 8, "damage": 22, "fire_delay": 60, "targets": "Ground & Air",
+    "Splash": {"cost": 175, "range": 8, "damage": 28, "fire_delay": 60, "targets": "Ground & Air",
                "placed_on": "ground", "shot_colour": (255, 110, 30),
                "description": "Explodes on impact, damaging groups of monsters at once."},
-    "Slowing": {"cost": 75, "range": 7.5, "damage": 5, "fire_delay": 45, "targets": "Ground",
+    "Slowing": {"cost": 100, "range": 8.5, "damage": 8, "fire_delay": 45, "targets": "Ground",
                 "placed_on": "ground", "shot_colour": (120, 210, 255),
                 "description": "Low damage, but freezes ground monsters so they move at half speed."},
-    "Poison": {"cost": 100, "range": 9, "damage": 3, "fire_delay": 60, "targets": "Ground & Air",
+    "Poison": {"cost": 400, "range": 9, "damage": 5, "fire_delay": 60, "targets": "Ground & Air",
                "placed_on": "ground", "shot_colour": (120, 230, 60),
                "description": "Poisons monsters so they keep losing health. Great against tanky ones."},
-    "Sniper": {"cost": 200, "range": 15, "damage": 60, "fire_delay": 60, "targets": "Ground & Air",
+    "Sniper": {"cost": 600, "range": 15, "damage": 60, "fire_delay": 60, "targets": "Ground & Air",
                "placed_on": "ground", "shot_colour": YELLOW,
                "description": "Powerful long-range shots that can hit from across the map."},
-    "Support": {"cost": 150, "range": 7.5, "damage": 0, "fire_delay": 0, "targets": "Towers",
+    "Support": {"cost": 450, "range": 7.5, "damage": 0, "fire_delay": 0, "targets": "Towers",
                 "placed_on": "ground", "shot_colour": YELLOW,
                 "description": "Doesn't attack. Towers in its range fire 25% faster and reach 10% further."},
-    "Spikes": {"cost": 30, "range": 0, "damage": 22, "fire_delay": 0, "targets": "Ground",
+    "Spikes": {"cost": 40, "range": 0, "damage": 22, "fire_delay": 0, "targets": "Ground",
                "placed_on": "path", "shot_colour": WHITE,
                "description": "Placed on the path. Hurts monsters that walk over it, gone after 10."},
-    "Barrier": {"cost": 60, "range": 0, "damage": 0, "fire_delay": 0, "targets": "Ground",
+    "Barrier": {"cost": 80, "range": 0, "damage": 0, "fire_delay": 0, "targets": "Ground",
                 "placed_on": "path", "shot_colour": WHITE,
                 "description": "Placed on the path. Blocks monsters until they break through it."},
 }
@@ -474,55 +485,57 @@ MENU_ORDER = ["Standard", "Splash", "Slowing", "Poison", "Sniper", "Support", "S
 #           "effect" (how long the slow or poison lasts), "boost" (how much a Support tower speeds others up)
 #   amount: how much: 1.25 = 25% more. Two upgrades that improve the same thing multiply together.
 #           (for "boost" it is how many times faster boosted towers fire)
+# Change 152: the tier 2 upgrades were too strong (a fully upgraded tower was 3-7x as strong as a new one), so
+# they now give +30% (was +50-60%). Change 155: every upgrade costs more, in line with the dearer towers.
 TOWER_UPGRADES = {
-    "Standard": [[{"name": "Long Barrel", "cost": 60, "effect": "range", "amount": 1.25,
+    "Standard": [[{"name": "Long Barrel", "cost": 90, "effect": "range", "amount": 1.25,
                    "description": "Shoots 25% further"},
-                  {"name": "Hardened Bullets", "cost": 170, "effect": "damage", "amount": 1.5,
-                   "description": "Bullets do 50% more damage"}],
-                 [{"name": "Rapid Fire", "cost": 90, "effect": "speed", "amount": 1.4,
+                  {"name": "Hardened Bullets", "cost": 220, "effect": "damage", "amount": 1.3,
+                   "description": "Bullets do 30% more damage"}],
+                 [{"name": "Rapid Fire", "cost": 135, "effect": "speed", "amount": 1.4,
                    "description": "Fires 40% faster"},
-                  {"name": "Gatling Gun", "cost": 240, "effect": "speed", "amount": 1.5,
-                   "description": "Fires another 50% faster"}]],
-    "Splash": [[{"name": "Bigger Blast", "cost": 100, "effect": "splash", "amount": 1.6,
+                  {"name": "Gatling Gun", "cost": 300, "effect": "speed", "amount": 1.3,
+                   "description": "Fires another 30% faster"}]],
+    "Splash": [[{"name": "Bigger Blast", "cost": 150, "effect": "splash", "amount": 1.6,
                  "description": "Explosions are 60% bigger"},
-                {"name": "Long Range Mortar", "cost": 200, "effect": "range", "amount": 1.3,
-                 "description": "Shoots 30% further"}],
-               [{"name": "Heavy Shells", "cost": 150, "effect": "damage", "amount": 1.6,
+                {"name": "Long Range Mortar", "cost": 260, "effect": "range", "amount": 1.2,
+                 "description": "Shoots 20% further"}],
+               [{"name": "Heavy Shells", "cost": 220, "effect": "damage", "amount": 1.6,
                  "description": "Explosions do 60% more damage"},
-                {"name": "Mega Shells", "cost": 320, "effect": "damage", "amount": 1.5,
-                 "description": "Explosions do another 50% more"}]],
-    "Slowing": [[{"name": "Deep Freeze", "cost": 70, "effect": "effect", "amount": 2,
+                {"name": "Mega Shells", "cost": 420, "effect": "damage", "amount": 1.3,
+                 "description": "Explosions do another 30% more"}]],
+    "Slowing": [[{"name": "Deep Freeze", "cost": 100, "effect": "effect", "amount": 2,
                   "description": "Monsters stay slowed twice as long"},
-                 {"name": "Ice Storm", "cost": 160, "effect": "speed", "amount": 1.6,
-                  "description": "Fires 60% faster"}],
-                [{"name": "Frost Reach", "cost": 60, "effect": "range", "amount": 1.3,
+                 {"name": "Ice Storm", "cost": 220, "effect": "speed", "amount": 1.3,
+                  "description": "Fires 30% faster"}],
+                [{"name": "Frost Reach", "cost": 90, "effect": "range", "amount": 1.3,
                   "description": "Reaches 30% further"},
-                 {"name": "Frostbite", "cost": 140, "effect": "damage", "amount": 2,
-                  "description": "Ice shots do twice the damage"}]],
-    "Poison": [[{"name": "Strong Toxin", "cost": 90, "effect": "damage", "amount": 2,
+                 {"name": "Frostbite", "cost": 200, "effect": "damage", "amount": 1.5,
+                  "description": "Ice shots do 50% more damage"}]],
+    "Poison": [[{"name": "Strong Toxin", "cost": 250, "effect": "damage", "amount": 2,
                  "description": "Darts and poison do twice the damage"},
-                {"name": "Deadly Toxin", "cost": 230, "effect": "damage", "amount": 1.5,
-                 "description": "Darts and poison do 50% more again"}],
-               [{"name": "Lingering Poison", "cost": 80, "effect": "effect", "amount": 2,
+                {"name": "Deadly Toxin", "cost": 450, "effect": "damage", "amount": 1.3,
+                 "description": "Darts and poison do 30% more again"}],
+               [{"name": "Lingering Poison", "cost": 200, "effect": "effect", "amount": 2,
                  "description": "Poison lasts twice as long"},
-                {"name": "Quick Darts", "cost": 180, "effect": "speed", "amount": 1.5,
-                 "description": "Fires 50% faster"}]],
-    "Sniper": [[{"name": "Armour Piercing", "cost": 200, "effect": "damage", "amount": 1.75,
+                {"name": "Quick Darts", "cost": 400, "effect": "speed", "amount": 1.3,
+                 "description": "Fires 30% faster"}]],
+    "Sniper": [[{"name": "Armour Piercing", "cost": 400, "effect": "damage", "amount": 1.75,
                  "description": "Shots do 75% more damage"},
-                {"name": "Deadly Aim", "cost": 450, "effect": "damage", "amount": 1.6,
-                 "description": "Shots do another 60% more"}],
-               [{"name": "Quick Reload", "cost": 180, "effect": "speed", "amount": 1.5,
+                {"name": "Deadly Aim", "cost": 750, "effect": "damage", "amount": 1.3,
+                 "description": "Shots do another 30% more"}],
+               [{"name": "Quick Reload", "cost": 380, "effect": "speed", "amount": 1.5,
                  "description": "Fires 50% faster"},
-                {"name": "Semi-Auto", "cost": 420, "effect": "speed", "amount": 1.6,
-                 "description": "Fires another 60% faster"}]],
-    "Support": [[{"name": "Bass Boost", "cost": 120, "effect": "range", "amount": 1.3,
+                {"name": "Semi-Auto", "cost": 700, "effect": "speed", "amount": 1.3,
+                 "description": "Fires another 30% faster"}]],
+    "Support": [[{"name": "Bass Boost", "cost": 250, "effect": "range", "amount": 1.3,
                   "description": "Boosts towers 30% further away"},
-                 {"name": "Surround Sound", "cost": 220, "effect": "range", "amount": 1.25,
-                  "description": "Boosts towers 25% further again"}],
-                [{"name": "Overdrive", "cost": 200, "effect": "boost", "amount": 1.67,
+                 {"name": "Surround Sound", "cost": 400, "effect": "range", "amount": 1.15,
+                  "description": "Boosts towers 15% further again"}],
+                [{"name": "Overdrive", "cost": 400, "effect": "boost", "amount": 1.67,
                   "description": "Boosted towers fire 67% faster"},
-                 {"name": "Max Volume", "cost": 450, "effect": "boost", "amount": 1.2,
-                  "description": "Boosted towers fire twice as fast"}]],
+                 {"name": "Max Volume", "cost": 700, "effect": "boost", "amount": 1.1,
+                  "description": "Boosted towers fire 84% faster"}]],
 }
 UPGRADE_TIERS = 2               # tiers in each upgrade path (the number of boxes next to each upgrade button)
 # Pixel-art look for the towers (change 132): every tower picture except the Sniper's (which is already drawn
@@ -540,10 +553,13 @@ SLOW_TINT = (110, 190, 255)
 POISON_TINT = (120, 235, 60)
 ICE_SPARKLES = 4
 POISON_BUBBLES = 3
-SLOW_TIME = 120                 # frames a monster stays slowed (2 seconds)
+SLOW_TIME = 180                 # frames a monster stays slowed (3 seconds - change 153: was 2)
 POISON_TIME = 180               # frames a monster stays poisoned (3 seconds)
-POISON_TICK = 15                # poison does 1 damage every 15 frames
-SPLASH_RADIUS = 30              # size of the splash explosion
+POISON_TICK = 15                # poison hurts every 15 frames...
+POISON_TICK_DAMAGE = 2          # ...this much (change 153: was 1)...
+POISON_PERCENT = 0.004          # ...plus 0.4% of the monster's full health, so it still matters against tough
+                                # monsters in late waves (a 3000-health Tank loses 14 every tick)
+SPLASH_RADIUS = 40              # size of the splash explosion (change 153: was 30)
 SPIKE_USES = 10                 # spikes disappear after 10 monsters
 # Spikes can go anywhere on the path, even on top of other spikes (change 156 - they used to snap onto a pile,
 # change 139). A monster is hurt by every spike it walks over, so 5 overlapping spikes do 5 spikes' damage (and

@@ -672,7 +672,7 @@ class Monster(TestMonster):
         self.height = animations["right"][0].get_height()      # how tall its pictures are drawn
         self.slow_timer = 0
         self.poison_timer = 0
-        self.poison_strength = 1        # damage each poison tick does (2 after a Strong Toxin upgrade)
+        self.poison_strength = 1        # how many times stronger its poison is (the poison tower's damage upgrades)
         self.defeated = 0               # how many times it has been "killed" (for testing)
         self.flash_timer = 0            # frames left of flashing white after a tower hit it
         self.announced = False          # has the game announced it arriving yet? (only the Boss is announced)
@@ -702,11 +702,13 @@ class Monster(TestMonster):
         if self.flash_timer > 0:
             self.flash_timer = self.flash_timer - 1
         self.status_frame = self.status_frame + 1
-        # Poison: lose 1 health every POISON_TICK frames while poisoned
+        # Poison: lose some health every POISON_TICK frames while poisoned (change 153: POISON_TICK_DAMAGE plus
+        # POISON_PERCENT of its full health, times the poison tower's damage upgrades - was just 1)
         if self.poison_timer > 0:
             self.poison_timer = self.poison_timer - 1
             if self.poison_timer % POISON_TICK == 0:
-                self.take_damage(self.poison_strength)
+                tick = (POISON_TICK_DAMAGE + POISON_PERCENT * self.max_health) * self.poison_strength
+                self.take_damage(tick)
 
         # Slowed: half speed while the slow timer is running
         if self.slow_timer > 0:
@@ -1741,6 +1743,17 @@ class FlowingWater:
 
 # ---------- Waves of monsters ----------
 
+def get_wave_multiplier(wave_number, multiplier):
+    """How many times more monsters this wave has on this difficulty. Change 158: on Medium (2x) and Hard (3x)
+    the extra monsters build up over the first few waves (WARM_UP_STEP more each wave) instead of all arriving
+    in wave 1 - with the dearer towers (change 155) nobody could build enough to stop 3x as many monsters in
+    wave 1. Wave 1 is 1x, wave 2 is 1.5x, wave 3 is 2x... up to the difficulty's own multiplier."""
+    warm_up = 1 + (wave_number - 1) * WARM_UP_STEP
+    if warm_up < multiplier:
+        return warm_up
+    return multiplier
+
+
 def make_wave_queue(wave, multiplier):
     """Makes the list of monsters for one wave, in the order they come out of the entrance portal.
     wave: one line of WAVES (how many of each type, in WAVE_MONSTER_ORDER, then its special name).
@@ -1754,7 +1767,7 @@ def make_wave_queue(wave, multiplier):
         name = WAVE_MONSTER_ORDER[column]
         count = wave[column]
         if name != "Boss":
-            count = count * multiplier
+            count = int(count * multiplier + 0.5)       # (rounded to the nearest whole monster)
         for number in range(count):
             if name == "Boss":
                 place = 2                               # after everything else
@@ -1796,7 +1809,7 @@ class WaveManager:
             return
         self.wave_number = self.wave_number + 1
         wave = WAVES[self.wave_number - 1]
-        self.queue = make_wave_queue(wave, self.multiplier)
+        self.queue = make_wave_queue(wave, get_wave_multiplier(self.wave_number, self.multiplier))
         self.special = wave[len(WAVE_MONSTER_ORDER)]
         self.spawn_timer = 1            # the first monster comes out on the very next frame
         self.banner_timer = WAVE_BANNER_FRAMES
@@ -4172,11 +4185,12 @@ class Game:
         if not self.waves.has_more_waves():
             return counts
         wave = WAVES[self.waves.wave_number]
+        multiplier = get_wave_multiplier(self.waves.wave_number + 1, self.waves.multiplier)
         for column in range(len(WAVE_MONSTER_ORDER)):
             name = WAVE_MONSTER_ORDER[column]
             count = wave[column]
             if name != "Boss":
-                count = count * self.waves.multiplier
+                count = int(count * multiplier + 0.5)
             if count > 0:
                 counts.append((name, count))
         return counts
