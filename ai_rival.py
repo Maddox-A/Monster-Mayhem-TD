@@ -31,7 +31,8 @@ class AIRival:
         self.last_choice = ""           # what it built last, e.g. "Sniper" (shown to the player)
         self.last_sent = ""             # what it sent at the player last, e.g. "Flyer"
         self.saving_for = None          # a tower it is saving up for (change 159), or None
-        self.air_towers = 0             # how many of its towers can hit flying monsters
+        self.air_towers = 0             # how many of its towers can hit flying monsters...
+        self.air_towers_needed = 0      # ...and how many it wants (more when more Flyers are coming)
         self.spots = []                 # (x, y) places on the map where a tower could go
         self.coverage = {}              # (x, y, range) -> how many pixels of path are inside that range
         self.find_spots()
@@ -92,6 +93,28 @@ class AIRival:
             return 0
         return flying / total
 
+    def get_air_towers_needed(self):
+        """Change 159: how many towers that hit the air it wants - AI_MIN_AIR_TOWERS, plus one for every Flyer in
+        the next AI_AIR_LOOKAHEAD waves (it looks ahead so it has time to get ready - simulations showed that
+        waiting until the Flyers' wave is next is too late). 0 if no Flyers are coming."""
+        number = self.game.waves.wave_number
+        if not self.game.wave_is_running():
+            number = number + 1
+        flyers = 0
+        for look_ahead in range(AI_AIR_LOOKAHEAD):
+            wave_number = number + look_ahead
+            if wave_number < 1 or wave_number > len(WAVES):
+                continue
+            wave = WAVES[wave_number - 1]
+            in_this_wave = 0
+            for column in range(len(WAVE_MONSTER_ORDER)):
+                if MONSTER_TYPES[WAVE_MONSTER_ORDER[column]]["fly_height"] > 0:
+                    in_this_wave = in_this_wave + wave[column] * self.game.waves.multiplier
+            flyers = max(flyers, in_this_wave)
+        if flyers == 0:
+            return 0
+        return min(AI_MIN_AIR_TOWERS + flyers, AI_MAX_AIR_TOWERS)
+
     def get_damage_value(self, name, air_share):
         """How much damage a second this type of tower is worth against the next wave.
         Splash hits groups (x AI_SPLASH_BONUS), Poison keeps hurting after each hit, a Slowing tower's slow is
@@ -106,10 +129,12 @@ class AIRival:
             per_second = damage * 60 / stats["fire_delay"]
             if name == "Splash":
                 per_second = per_second * AI_SPLASH_BONUS
+                # (and its explosions do SPLASH_AIR_BONUS times the damage to the flying part of the wave)
+                per_second = per_second * (1 + air_share * (SPLASH_AIR_BONUS - 1))
         if "Air" in stats["targets"]:
             # Change 159: Flyers are coming and it has (almost) nothing that can hit them - one Flyer getting
             # through costs about 30 health, so a tower that hits the air is worth a lot more right now
-            if air_share > 0 and self.air_towers < AI_MIN_AIR_TOWERS:
+            if self.air_towers < self.air_towers_needed:
                 return per_second * AI_AIR_URGENCY
             return per_second                       # useful against the whole wave
         return per_second * (1 - air_share)         # only against the monsters on the ground
@@ -217,6 +242,7 @@ class AIRival:
         Returns what it built as (name, x, y), or None if it built nothing."""
         air_share = self.get_air_share()
         self.air_towers = 0
+        self.air_towers_needed = self.get_air_towers_needed()
         for tower in self.board.towers:
             if "Air" in tower.stats["targets"]:
                 self.air_towers = self.air_towers + 1

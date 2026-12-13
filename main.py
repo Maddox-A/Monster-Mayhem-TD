@@ -1082,6 +1082,37 @@ class SupportTower(Tower):
         surface.blit(picture, picture.get_rect(midbottom=(self.x, self.y + 22)))
 
 
+class CrystalMine(Tower):
+    """Change 150: the Crystal Mine - bought in the Store, then put in your loadout. It doesn't shoot: at the end
+    of every wave it digs up crystals (MINE_INCOME, more with its "income" upgrades). Inherits from Tower, so it
+    can be chosen, upgraded and sold like any other tower."""
+
+    def __init__(self, kind, x, y, pictures):
+        Tower.__init__(self, kind, x, y, pictures)
+        self.animation_timer = 0
+        self.dug_up = 0                     # crystals it has made so far this game (shown in its box)
+
+    def get_income(self):
+        """Crystals it digs up at the end of a wave."""
+        return int(MINE_INCOME * self.get_multiplier("income"))
+
+    def update(self, target):
+        self.animation_timer = self.animation_timer + 1     # just animates - it never fires
+        return False
+
+    def draw(self, surface):
+        picture = self.pictures["picture"]
+        surface.blit(picture, picture.get_rect(midbottom=(self.x, self.y + 20)))
+        # Every 1.5 seconds one of its crystals twinkles (a small white "+")
+        twinkle = self.animation_timer % 90
+        if twinkle < 12:
+            size = 4 - abs(twinkle - 6) // 2
+            spark_x = self.x - 10 + (self.animation_timer // 90) % 3 * 12
+            spark_y = self.y + 20 - picture.get_height() + 8
+            pygame.draw.line(surface, WHITE, (spark_x - size, spark_y), (spark_x + size, spark_y), 2)
+            pygame.draw.line(surface, WHITE, (spark_x, spark_y - size), (spark_x, spark_y + size), 2)
+
+
 class Spikes:
     """Barbed wire on the path: hurts every monster that walks over it, gone after SPIKE_USES monsters."""
 
@@ -1216,11 +1247,29 @@ class Board:
         elif name == "Sniper":
             new_thing = SniperTower(name, x, y, pictures[name])
             self.towers.append(new_thing)
+        elif name == "Mine":
+            new_thing = CrystalMine(name, x, y, pictures[name])
+            self.towers.append(new_thing)
         else:
             new_thing = Tower(name, x, y, pictures[name])
             self.towers.append(new_thing)
         new_thing.spent = TOWER_TYPES[name]["cost"]     # (selling gives back SELL_RATE of what was spent)
         return new_thing
+
+    def get_mines(self):
+        """This side's Crystal Mines (change 150)."""
+        mines = []
+        for tower in self.towers:
+            if tower.kind == "Mine":
+                mines.append(tower)
+        return mines
+
+    def get_mine_income(self):
+        """Crystals all this side's Crystal Mines dig up at the end of a wave."""
+        total = 0
+        for mine in self.get_mines():
+            total = total + mine.get_income()
+        return total
 
     # ----- Updating -----
     def update_one_step(self):
@@ -1394,7 +1443,10 @@ class Board:
             radius = int(SPLASH_RADIUS * tower.get_multiplier("splash"))
             for other in self.monsters:
                 if distance_between(other.x, other.y, hit_x, hit_y) <= radius:
-                    self.hurt(other, damage, tower)
+                    if other.is_flying():
+                        self.hurt(other, damage * SPLASH_AIR_BONUS, tower)     # flak (change 153)
+                    else:
+                        self.hurt(other, damage, tower)
             self.effects.append(HitEffect(hit[0], hit[1], colour, radius))
         elif tower.kind == "Slowing":
             self.hurt(monster, damage, tower)
@@ -1469,7 +1521,7 @@ class Board:
             barrier.draw(surface)
 
         # Range circle of the selected tower goes under the towers
-        if selected in self.towers:
+        if selected in self.towers and selected.get_range() > 0:       # (a Crystal Mine has no range)
             if selected.kind == "Support":
                 draw_range_circle(surface, selected.x, selected.y, selected.get_range(), YELLOW)
             else:
@@ -2030,6 +2082,11 @@ class Game:
                                    image_path=os.path.join(titles, "play.png"))
         self.back_button = Button(75, 600, 230, 80, "Back", GREY,
                                   image_path=os.path.join(UI_DIR, "button_back.png"))
+        # The Store (change 150)
+        self.store_picked = None        # the tower picked in "Your towers", ready to put in a loadout slot
+        self.store_message = ""         # e.g. "Crystal Mine bought!" (shown for STORE_MESSAGE_FRAMES)
+        self.store_message_timer = 0
+        self.coin_icon = make_art(COIN_ART, 3)
 
         # ----- Building defences -----
         # The Splitter's pictures, drawn smaller, for the Splitlings it splits into (loaded once here)
@@ -2193,6 +2250,8 @@ class Game:
             elif self.state == "towers_info" or self.state == "store":
                 if self.back_button.is_clicked(event):
                     self.change_screen("main_menu")
+                elif self.state == "store" and event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                    self.handle_store_click(event.pos)
 
             elif self.state == "map_select":
                 for i, box in enumerate(self.map_boxes):
@@ -2303,7 +2362,7 @@ class Game:
         number_keys = [pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4, pygame.K_5, pygame.K_6, pygame.K_7, pygame.K_8]
         for number in range(len(number_keys)):
             if key == number_keys[number]:
-                self.pick_defence(MENU_ORDER[number])
+                self.pick_defence(self.get_menu_order()[number])
                 return True
         return False
 
@@ -2553,6 +2612,8 @@ class Game:
         for i in range(4):
             barrier_pictures.append(pixelate(load_image(os.path.join(PARTS_DIR, "barrier_" + str(i) + ".png"))))
         self.tower_pictures["Barrier"] = {"pictures": barrier_pictures}
+        # The Crystal Mine is pixel art made from letters in settings.py (change 150) - no picture file needed
+        self.tower_pictures["Mine"] = {"picture": make_art(MINE_ART, 4)}
 
     def make_icons(self):
         """Small pictures for the menu and for dragging (guns pointing up)."""
@@ -2575,8 +2636,9 @@ class Game:
         self.icons["Spikes"] = self.tower_pictures["Spikes"]["picture"]
         self.icons["Barrier"] = self.tower_pictures["Barrier"]["pictures"][0]
         # Smaller copies for the menu cards, made once here instead of every frame
+        self.icons["Mine"] = self.tower_pictures["Mine"]["picture"]
         self.card_icons = {}
-        for name in MENU_ORDER:
+        for name in TOWER_TYPES:
             self.card_icons[name] = fit_picture(self.icons[name], 70, 78)
 
     def make_stamp(self, radius):
@@ -2764,8 +2826,8 @@ class Game:
 
         # 2. Pick up a defence from the menu (only if you can afford it)
         if self.menu_open:
-            for number in range(len(MENU_ORDER)):
-                name = MENU_ORDER[number]
+            for number in range(len(self.get_menu_order())):
+                name = self.get_menu_order()[number]
                 if self.get_card_rect(number).collidepoint(pos):
                     if self.crystals >= TOWER_TYPES[name]["cost"]:
                         self.dragging = name
@@ -2907,12 +2969,17 @@ class Game:
         return [self.player]
 
     def pay_wave_income(self):
-        """Every side gets the wave income (plus any extra income it has earned - see Board.income)."""
+        """Every side gets the wave income (plus any extra income it has earned - see Board.income - and what
+        its Crystal Mines dig up, change 150, shown as "+40" over each mine)."""
         amount = self.get_wave_income()
         for board in self.get_boards():
-            board.crystals = board.crystals + amount + board.income
+            board.crystals = board.crystals + amount + board.income + board.get_mine_income()
+            for mine in board.get_mines():
+                mine.dug_up = mine.dug_up + mine.get_income()
+                board.texts.append(FloatingText(mine.x, mine.y - 50, "+" + str(mine.get_income()),
+                                                (150, 220, 255), 28, 70))
         self.income_message = ("Wave " + str(self.waves.wave_number) + " complete! +" +
-                               str(amount + self.player.income) + " crystals")
+                               str(amount + self.player.income + self.player.get_mine_income()) + " crystals")
         self.income_message_timer = INCOME_MESSAGE_FRAMES
 
     def update_one_step(self):
@@ -3009,7 +3076,7 @@ class Game:
         elif self.state == "towers_info":
             self.draw_coming_soon("Towers & Monsters")
         elif self.state == "store":
-            self.draw_coming_soon("Store")
+            self.draw_store()
         elif self.state == "map_select":
             self.draw_map_select()
         elif self.state == "playing":
@@ -3170,6 +3237,177 @@ class Game:
         draw_text(self.screen, "Coming soon", 50, YELLOW, (WIDTH // 2, 340))
         can_hover = not self.show_quit_popup
         self.back_button.draw(self.screen, can_hover=can_hover)
+
+    # ----- The Store and the loadout (change 150) -----
+    def get_shop_card_rect(self):
+        return pygame.Rect(70, 140, 330, 430)
+
+    def get_buy_button_rect(self):
+        card = self.get_shop_card_rect()
+        return pygame.Rect(card.x + 35, card.bottom - 66, card.width - 70, 48)
+
+    def get_loadout_slot_rect(self, number):
+        """Slot 0-7 of the loadout: TOWER_SLOTS towers, then Spikes and the Barrier."""
+        return pygame.Rect(450 + number * 95, 190, 85, 115)
+
+    def get_owned_card_rect(self, number):
+        """One of the towers in "Your towers" (every tower you can put in the loadout)."""
+        return pygame.Rect(450 + number * 95, 420, 85, 115)
+
+    def show_store_message(self, text):
+        self.store_message = text
+        self.store_message_timer = STORE_MESSAGE_FRAMES
+
+    def handle_store_click(self, pos):
+        """A click in the Store: Buy, pick one of "Your towers", or put the picked tower in a loadout slot."""
+        if self.get_buy_button_rect().collidepoint(pos):
+            self.buy_item("Mine")
+            return
+        owned = self.get_owned_towers()
+        for number in range(len(owned)):
+            if self.get_owned_card_rect(number).collidepoint(pos):
+                if self.store_picked == owned[number]:
+                    self.store_picked = None            # clicked again: put it down
+                else:
+                    self.store_picked = owned[number]
+                    self.show_store_message("Now click a loadout slot to put the " + owned[number] + " there")
+                self.play_sound("pick")
+                return
+        menu_order = self.get_menu_order()
+        for number in range(len(menu_order)):
+            if self.get_loadout_slot_rect(number).collidepoint(pos):
+                if number >= TOWER_SLOTS:
+                    self.show_store_message("Spikes and the Barrier are always in your loadout")
+                    self.play_sound("nope")
+                elif self.store_picked is None:
+                    self.show_store_message("First click one of Your towers, then a slot")
+                    self.play_sound("nope")
+                else:
+                    self.swap_into_loadout(self.store_picked, number)
+                return
+
+    def buy_item(self, name):
+        """Buys something from the Store with coins. Validation: it must be a Store item, not already
+        bought, and the player must have enough coins."""
+        if name not in SHOP_ITEMS:
+            return False
+        item = SHOP_ITEMS[name]
+        if name in self.save_data["owned"]:
+            self.show_store_message("You already have the " + item["title"])
+            self.play_sound("nope")
+            return False
+        if self.save_data["coins"] < item["price"]:
+            self.show_store_message("Not enough coins - play more games to earn them!")
+            self.play_sound("nope")
+            return False
+        self.save_data["coins"] = self.save_data["coins"] - item["price"]
+        self.save_data["owned"].append(name)
+        self.save()
+        self.store_picked = name
+        self.show_store_message(item["title"] + " bought! Click a loadout slot to put it in")
+        self.play_sound("bounty")
+        return True
+
+    def swap_into_loadout(self, name, slot):
+        """Puts a tower into loadout slot 0 to TOWER_SLOTS - 1. If it was already in the loadout, the two
+        towers swap places (so the same tower is never in it twice). Validation: the slot must be a tower slot
+        and the tower one the player has; the new loadout is checked before it is saved."""
+        if slot < 0 or slot >= TOWER_SLOTS or name not in self.get_owned_towers():
+            return False
+        loadout = list(self.save_data["loadout"])
+        if name in loadout:
+            old_slot = loadout.index(name)
+            loadout[old_slot] = loadout[slot]
+        loadout[slot] = name
+        if not self.is_valid_loadout(loadout, self.save_data["owned"]):
+            return False
+        self.save_data["loadout"] = loadout
+        self.save()
+        self.store_picked = None
+        self.show_store_message(name + " is now in slot " + str(slot + 1))
+        self.play_sound("pick")
+        return True
+
+    def draw_store_card(self, rect, name, fill):
+        """One tower card in the Store: its picture and name."""
+        draw_pixel_panel(self.screen, rect, fill)
+        icon = self.card_icons[name]
+        self.screen.blit(icon, icon.get_rect(center=(rect.centerx, rect.y + 48)))
+        title = name
+        if name == "Mine":
+            title = "Mine"
+        draw_pixel_text(self.screen, title, 18, WHITE, (rect.centerx, rect.bottom - 18))
+
+    def draw_store(self):
+        """The Store (change 150): buy the Crystal Mine with coins, and choose your loadout - the 6 towers you
+        take into a game, plus Spikes and the Barrier which are always in it."""
+        self.screen.blit(self.menu_background, (0, 0))
+        shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        shade.fill((0, 0, 0, 110))
+        self.screen.blit(shade, (0, 0))
+        mouse = get_mouse_position()
+        draw_pixel_text(self.screen, "STORE", 64, YELLOW, (WIDTH // 2, 62))
+        # Coins, top right
+        coins = make_pixel_text(str(self.save_data["coins"]) + " coins", 30, YELLOW)
+        self.screen.blit(coins, coins.get_rect(midright=(WIDTH - 40, 62)))
+        self.screen.blit(self.coin_icon, self.coin_icon.get_rect(midright=(WIDTH - 50 - coins.get_width(), 62)))
+
+        # The Crystal Mine for sale
+        item = SHOP_ITEMS["Mine"]
+        card = self.get_shop_card_rect()
+        draw_pixel_panel(self.screen, card, (28, 40, 60, 235))
+        picture = fit_picture(self.icons["Mine"], 130, 110)
+        self.screen.blit(picture, picture.get_rect(center=(card.centerx, card.y + 75)))
+        draw_pixel_text(self.screen, item["title"], 32, WHITE, (card.centerx, card.y + 155))
+        y = card.y + 192
+        for line in item["lines"]:
+            draw_pixel_text(self.screen, line, 20, (210, 210, 230), (card.centerx, y))
+            y = y + 26
+        button = self.get_buy_button_rect()
+        if "Mine" in self.save_data["owned"]:
+            draw_pixel_panel(self.screen, button, (40, 120, 50, 255))
+            draw_pixel_text(self.screen, "BOUGHT", 26, WHITE, button.center)
+        elif self.save_data["coins"] >= item["price"]:
+            if button.collidepoint(mouse):
+                draw_pixel_panel(self.screen, button, (200, 150, 40, 255))
+            else:
+                draw_pixel_panel(self.screen, button, (170, 120, 30, 255))
+            draw_pixel_text(self.screen, "BUY - " + str(item["price"]) + " coins", 24, WHITE, button.center)
+        else:
+            draw_pixel_panel(self.screen, button, (70, 70, 80, 255))
+            draw_pixel_text(self.screen, str(item["price"]) + " coins needed", 22, (190, 190, 190), button.center)
+
+        # The loadout
+        draw_pixel_text(self.screen, "YOUR LOADOUT", 30, WHITE, (830, 160))
+        menu_order = self.get_menu_order()
+        for number in range(len(menu_order)):
+            slot = self.get_loadout_slot_rect(number)
+            if number >= TOWER_SLOTS:
+                self.draw_store_card(slot, menu_order[number], (45, 45, 50, 235))      # fixed: darker
+                draw_pixel_text(self.screen, "FIXED", 14, (200, 200, 200), (slot.centerx, slot.y + 12))
+            else:
+                fill = (40, 50, 80, 235)
+                if self.store_picked is not None and slot.collidepoint(mouse):
+                    fill = (70, 90, 140, 235)                                       # can drop it here
+                self.draw_store_card(slot, menu_order[number], fill)
+            draw_pixel_text(self.screen, str(number + 1), 16, YELLOW, (slot.right - 10, slot.y + 12))
+
+        # Every tower the player has
+        draw_pixel_text(self.screen, "YOUR TOWERS", 30, WHITE, (830, 390))
+        owned = self.get_owned_towers()
+        for number in range(len(owned)):
+            card = self.get_owned_card_rect(number)
+            self.draw_store_card(card, owned[number], (40, 50, 80, 235))
+            if owned[number] in self.save_data["loadout"]:
+                draw_pixel_text(self.screen, "IN", 14, GREEN, (card.x + 12, card.y + 12))
+            if owned[number] == self.store_picked:
+                pygame.draw.rect(self.screen, YELLOW, card.inflate(6, 6), 3)
+        draw_pixel_text(self.screen, "Click a tower, then a loadout slot to swap it in", 20, (210, 210, 230),
+                        (830, 560))
+        if self.store_message_timer > 0:
+            self.store_message_timer = self.store_message_timer - 1
+            draw_pixel_text(self.screen, self.store_message, 24, YELLOW, (830, 600))
+        self.back_button.draw(self.screen, can_hover=not self.show_quit_popup)
 
     def draw_quit_popup(self):
         """Darkens the screen and shows Are you sure? with Yes / No."""
@@ -3432,6 +3670,8 @@ class Game:
             return "Spikes"
         if thing in self.player.barriers:
             return "Barrier"
+        if thing.kind == "Mine":
+            return "Crystal Mine"
         return thing.kind + " Tower"
 
     def draw_selected_info(self):
@@ -3451,6 +3691,9 @@ class Game:
             if thing.kind == "Support":
                 lines.append("Towers in range fire " + str(round(thing.get_boost(), 2)) + "x as fast")
                 lines.append("Range " + str(thing.get_range()) + " px")
+            elif thing.kind == "Mine":
+                lines.append("Digs up " + str(thing.get_income()) + " crystals after every wave")
+                lines.append("Dug up so far: " + str(thing.dug_up))
             else:
                 shots = 60 / max(thing.get_fire_delay(), 1)
                 lines.append("Damage " + str(round(thing.get_damage(), 1)) + "   Range " + str(thing.get_range()) +
@@ -3679,6 +3922,8 @@ class Game:
             draw_pixel_text(self.screen, "-", 30, WHITE, (panel.x + 500, panel.y + 300))
         if self.new_best and (self.end_timer // 20) % 2 == 0:
             draw_pixel_text(self.screen, "NEW BEST!", 34, (255, 120, 220), (panel.x + 500, panel.y + 460))
+        # Coins earned for the Store (change 150)
+        draw_pixel_text(self.screen, "+" + str(self.coins_earned) + " coins", 26, YELLOW, (panel.x + 200, panel.y + 460))
         self.game_over_button.draw(self.screen, can_hover=can_hover)
 
     def draw_game(self):
@@ -3846,8 +4091,9 @@ class Game:
         draw_text(self.screen, "Defences", 34, WHITE, (panel.centerx, panel.y + 22))
 
         hovered = None
-        for number in range(len(MENU_ORDER)):
-            name = MENU_ORDER[number]
+        menu_order = self.get_menu_order()
+        for number in range(len(menu_order)):
+            name = menu_order[number]
             card = self.get_card_rect(number)
             affordable = self.crystals >= TOWER_TYPES[name]["cost"]
             if card.collidepoint(mouse) and self.dragging is None:
@@ -3886,11 +4132,17 @@ class Game:
         pygame.draw.rect(self.screen, WHITE, box, 2, border_radius=10)
         if name == "Spikes" or name == "Barrier":
             title = name
+        elif name == "Mine":
+            title = "Crystal Mine"
         else:
             title = name + " Tower"
         draw_text(self.screen, title, 34, WHITE, (box.centerx, box.y + 22))
         font = get_font(24)
-        lines = [f"Cost: {stats['cost']} crystals", f"Targets: {stats['targets']}"]
+        lines = [f"Cost: {stats['cost']} crystals"]
+        if name == "Mine":
+            lines.append(f"+{MINE_INCOME} crystals after every wave")
+        else:
+            lines.append(f"Targets: {stats['targets']}")
         if stats["range"] > 0:
             lines.append(f"Range: {stats['range']} m")
         for line in wrap_text(stats["description"], 30):
@@ -4002,9 +4254,9 @@ class Game:
 
     # ----- Saving and achievements -----
     def load_save(self):
-        """Loads the achievements and best waves from SAVE_FILE.
+        """Loads the achievements, best waves, coins, things bought in the Store and the loadout from SAVE_FILE.
         Validation: a missing, broken or edited file just gives a fresh save instead of crashing."""
-        data = {"achievements": [], "best_waves": {}}
+        data = {"achievements": [], "best_waves": {}, "coins": 0, "owned": [], "loadout": list(DEFAULT_LOADOUT)}
         try:
             with open(SAVE_FILE, "r") as file:
                 loaded = json.load(file)
@@ -4020,7 +4272,53 @@ class Game:
             for key in loaded["best_waves"]:
                 if isinstance(loaded["best_waves"][key], int):
                     data["best_waves"][key] = loaded["best_waves"][key]
+        # Change 150: coins (a whole number, not negative), what has been bought (only real Store items) and
+        # the loadout (checked by is_valid_loadout - if it isn't valid, the default one is used)
+        if "coins" in loaded and isinstance(loaded["coins"], int) and loaded["coins"] >= 0:
+            data["coins"] = loaded["coins"]
+        if "owned" in loaded and isinstance(loaded["owned"], list):
+            for name in loaded["owned"]:
+                if name in SHOP_ITEMS and name not in data["owned"]:
+                    data["owned"].append(name)
+        if "loadout" in loaded and self.is_valid_loadout(loaded["loadout"], data["owned"]):
+            data["loadout"] = loaded["loadout"]
         return data
+
+    def is_valid_loadout(self, loadout, owned):
+        """Validation for a loadout: a list of exactly TOWER_SLOTS different towers, each one either a normal
+        tower or something bought in the Store (owned). Spikes and the Barrier aren't in it - they are always
+        added (FIXED_LOADOUT)."""
+        if not isinstance(loadout, list) or len(loadout) != TOWER_SLOTS:
+            return False
+        for name in loadout:
+            if not isinstance(name, str):
+                return False
+            if name not in DEFAULT_LOADOUT and name not in owned:
+                return False
+            if loadout.count(name) > 1:
+                return False                # the same tower twice
+        return True
+
+    def get_owned_towers(self):
+        """Every tower the player can put in their loadout: the normal ones and the ones bought in the Store."""
+        towers = list(DEFAULT_LOADOUT)
+        for name in self.save_data["owned"]:
+            towers.append(name)
+        return towers
+
+    def get_menu_order(self):
+        """The cards in the build menu, in order (keys 1-8): the loadout, then Spikes and the Barrier."""
+        return self.save_data["loadout"] + FIXED_LOADOUT
+
+    def award_coins(self):
+        """At the end of a game: COINS_PER_WAVE for every wave got through, plus COINS_WIN_BONUS for winning.
+        Saved straight away, and shown on the results screen (coins_earned)."""
+        waves_done = self.last_paid_wave
+        self.coins_earned = waves_done * COINS_PER_WAVE
+        if self.player_won():
+            self.coins_earned = self.coins_earned + COINS_WIN_BONUS
+        self.save_data["coins"] = self.save_data["coins"] + self.coins_earned
+        self.save()
 
     def save(self):
         try:
@@ -4069,6 +4367,7 @@ class Game:
         self.heartbeat_timer = 0
         self.end_timer = 0              # frames since the game ended (for the results screen animation)
         self.result_saved = False
+        self.coins_earned = 0           # coins earned in this game (shown on the results screen)
         self.new_best = False
         self.victory = False
         self.paused = False
@@ -4325,6 +4624,7 @@ class Game:
                 else:
                     self.play_sound("lose")
                 self.save_best_wave()
+                self.award_coins()          # coins for the Store (change 150)
             self.end_timer = self.end_timer + 1
 
     def player_won(self):
@@ -4403,7 +4703,10 @@ class Game:
         return pygame.Rect(first.x, first.y, last.right - first.x, first.height)
 
     def pick_defence(self, name):
-        """1-8: picks up that defence (as if dragged from the menu) - then click on the map to build it."""
+        """1-8: picks up that defence (as if dragged from the menu) - then click on the map to build it.
+        Validation: only defences in the loadout (change 150), and only if it can be afforded."""
+        if name not in self.get_menu_order():
+            return
         if self.crystals >= TOWER_TYPES[name]["cost"]:
             self.dragging = name
             self.selected = None
@@ -4428,8 +4731,8 @@ class Game:
     def change_target_mode(self):
         """T: the chosen tower aims at the next kind of monster (First -> Last -> Strongest -> Closest)."""
         tower = self.selected
-        if tower not in self.player.towers or tower.kind == "Support":
-            return
+        if tower not in self.player.towers or tower.stats["damage"] == 0:
+            return                          # (Support towers and Crystal Mines don't aim at anything)
         number = TARGET_MODES.index(tower.target_mode)
         tower.target_mode = TARGET_MODES[(number + 1) % len(TARGET_MODES)]
         self.player.texts.append(FloatingText(tower.x, tower.y - 60, "Target: " + tower.target_mode, WHITE, 22, 45))
@@ -4453,7 +4756,7 @@ class Game:
         if mouse[1] < HUD_HEIGHT or self.is_under_buttons(pygame.Rect(mouse[0], mouse[1], 1, 1)):
             return
         tower = self.get_tower_at(mouse)        # (only the one tower the mouse is on - change 149)
-        if tower is not None:
+        if tower is not None and tower.get_range() > 0:     # (a Crystal Mine has no range to show)
             if tower is not self.selected:
                 radius = int(tower.get_range())
                 circle = pygame.Surface((radius * 2, radius * 2), pygame.SRCALPHA)
@@ -4476,7 +4779,7 @@ class Game:
     def draw_target_mode(self):
         """Under the chosen tower: what it aims at, and that T changes it."""
         tower = self.selected
-        if tower in self.player.towers and tower.kind != "Support":
+        if tower in self.player.towers and tower.stats["damage"] > 0:
             draw_pixel_text(self.screen, "Aims at: " + tower.target_mode + "  (T)", 18, WHITE, (tower.x, tower.y + 48))
 
     def draw_boss_bar(self, board):
@@ -4601,18 +4904,38 @@ class Game:
                 has_flyers = True
             if name == "Boss":
                 has_boss = True
-        # Warnings: Flyers but none of your towers can hit the air
-        can_hit_air = False
-        for tower in self.player.towers:
-            if "Air" in tower.stats["targets"]:
-                can_hit_air = True
+        # Warnings: a Boss next, or Flyers coming soon and not enough towers that can hit the air
+        # (change 160: it warns FLYER_WARNING_WAVES waves early, so there's time to get ready)
         warning = ""
+        waves_until_flyers = self.get_waves_until_flyers()
         if has_boss:
             warning = "BOSS WAVE!"
-        elif has_flyers and not can_hit_air:
-            warning = "Flyers! Build an Air tower"
+        elif waves_until_flyers == 1:
+            warning = "Flyers! Build Splash towers"
+        elif waves_until_flyers > 1:
+            warning = "Flyers in " + str(waves_until_flyers) + " waves - build Splash!"
         if warning != "" and (pygame.time.get_ticks() // 400) % 2 == 0:
             draw_pixel_text(layer, warning, 20, HEALTH_RED, (box.centerx, box.y - 14))
+
+    def get_waves_until_flyers(self):
+        """Change 160: how many waves until a wave with more Flyers than the player has towers that can hit the
+        air (1 = the next wave), looking FLYER_WARNING_WAVES waves ahead. 0 if there's nothing to worry about."""
+        air_towers = 0
+        for tower in self.player.towers:
+            if "Air" in tower.stats["targets"]:
+                air_towers = air_towers + 1
+        for ahead in range(1, FLYER_WARNING_WAVES + 1):
+            number = self.waves.wave_number + ahead
+            if number > len(WAVES):
+                break
+            wave = WAVES[number - 1]
+            flyers = 0
+            for column in range(len(WAVE_MONSTER_ORDER)):
+                if WAVE_MONSTER_ORDER[column] == "Flyer":
+                    flyers = wave[column] * get_wave_multiplier(number, self.waves.multiplier)
+            if flyers > air_towers:
+                return ahead
+        return 0
 
     def draw_combo(self):
         """A combo counter when you defeat 3 or more monsters quickly one after another."""

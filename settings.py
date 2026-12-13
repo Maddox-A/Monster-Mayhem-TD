@@ -25,6 +25,7 @@ LOADING_STARS = 70              # small twinkling stars in the background
 # to see-through when the mouse comes near it, while dragging a defence, or when the chosen tower is under it
 PREVIEW_FADED_ALPHA = 55        # how solid it is when faded (255 = solid, 0 = invisible)
 PREVIEW_FADE_SPEED = 25         # how much it fades in or out each frame (so it takes about 1/6 of a second)
+FLYER_WARNING_WAVES = 3         # change 160: the next-wave panel warns about Flyers this many waves before they come
 PREVIEW_FADE_MARGIN = 40        # the mouse makes it fade when it is this close to the panel
 # Total = LOADING_FRAMES + FADE_FRAMES = 225 + 63 = 288 frames = 4.8 seconds
 
@@ -74,27 +75,29 @@ START_HEALTH = 100
 # A monster that gets through the exit portal takes its remaining health off the player, divided by this
 # (rounded up): a full-health Grunt (200) takes 10, a hurt one less, a full-health Boss (2000) takes all 100
 EXIT_DAMAGE_DIVIDER = 20
-# multiplier: how many more monsters in each wave. crystals: what you start with.
-# reward_rate: how much of a monster's cost you get for defeating it (Hard has 3x the monsters, so each one is
-#              worth less - otherwise Hard would be the richest difficulty).
-#              Change 137: lowered (was 1.0 / 0.75 / 0.6) - a tester reached wave 25 and then didn't need to do
-#              anything else. Simulations showed the map was full and fully upgraded by about wave 25 and 77,000+
-#              crystals were never spent. Now the map fills more slowly and there is always something to buy.
-# health_growth: monsters get this many times tougher every wave (1.03 = +3% a wave, so wave 50 is about 4.3x).
-#                Change 137: simulated a player who stops building after wave 25 (goes AFK). They now lose on every
-#                difficulty (around wave 38-44), but a player who keeps building can still win. Easy grows fastest
-#                because its waves have only a third of the monsters, so its towers have lots of power to spare.
+# multiplier: how many more monsters in each wave (Medium and Hard build up to it - see WARM_UP_STEP).
+# crystals: what you start with - enough for the basic towers (Standard, Splash, Slowing, spikes, barriers) but
+#           not Poison, Support or the Sniper, which have to be saved up for (changes 151 and 155).
+# reward_rate: how much of a monster's cost you get for defeating it.
+# income_base / income_growth: crystals paid after each wave = income_base + income_growth x the wave number.
+#   Easy gets the fewest crystals and Hard the most (Easy has a third of Hard's monsters, so it needs fewer).
+# health_growth: monsters get this many times tougher every wave (1.035 = +3.5% a wave, so wave 50 is 5.4x).
+#   Medium's is only a little higher than Hard's - the Boss is never multiplied, so a higher number would make
+#   Medium's Boss tougher than Hard's.
+# Changes 133, 137, 143 and 154-158 were all checked with simulated games (a computer player building on the
+# player's side): one that keeps building must be able to win, and one that stops building at wave 25 (goes
+# AFK, like a tester did on Medium) must lose before wave 50.
 # ai_think_gap / ai_choices: how well the AI rival plays ("vs AI" mode) - how many frames between its decisions,
 # and how many of its best ideas it picks from at random (1 = always the best one)
 DIFFICULTIES = {
-    "Easy":   {"multiplier": 1, "crystals": 450, "reward_rate": 0.3, "health_growth": 1.04,
-               "income_base": 90, "income_growth": 5,
+    "Easy":   {"multiplier": 1, "crystals": 330, "reward_rate": 0.5, "health_growth": 1.035,
+               "income_base": 140, "income_growth": 8,
                "ai_think_gap": 180, "ai_choices": 6},
-    "Medium": {"multiplier": 2, "crystals": 500, "reward_rate": 0.22, "health_growth": 1.0325,
-               "income_base": 100, "income_growth": 6,
+    "Medium": {"multiplier": 2, "crystals": 390, "reward_rate": 0.3, "health_growth": 1.0325,
+               "income_base": 150, "income_growth": 8,
                "ai_think_gap": 90, "ai_choices": 3},
-    "Hard":   {"multiplier": 3, "crystals": 600, "reward_rate": 0.2, "health_growth": 1.03,
-               "income_base": 130, "income_growth": 8,
+    "Hard":   {"multiplier": 3, "crystals": 440, "reward_rate": 0.27, "health_growth": 1.03,
+               "income_base": 190, "income_growth": 11,
                "ai_think_gap": 30, "ai_choices": 1},
 }
 # ----- "vs AI" mode: an AI rival defends its own copy of the map against the same waves -----
@@ -105,8 +108,11 @@ AI_SPLASH_BONUS = 1.5           # Splash hits groups, so the AI counts its damag
 AI_SLOWING_VALUE = 15           # the AI counts a Slowing tower's slow as worth 15 damage a second (ground only)
 AI_POISON_EXTRA = 40            # poison damage after each Poison hit (12 ticks of 2 + 0.4% of a monster's health,
                                 # about 3.3 on an ordinary monster - change 153)
-AI_MIN_AIR_TOWERS = 2           # change 159: with fewer towers than this that hit the air, and Flyers coming next...
-AI_AIR_URGENCY = 4              # ...the AI counts towers that hit the air as worth 4x as much
+AI_MIN_AIR_TOWERS = 2           # change 159: when Flyers are coming, the AI wants this many towers that hit the air,
+                                # plus one for each Flyer (up to AI_MAX_AIR_TOWERS)...
+AI_MAX_AIR_TOWERS = 12
+AI_AIR_LOOKAHEAD = 4            # how many waves ahead the AI looks for Flyers
+AI_AIR_URGENCY = 4              # ...and until it has them, it counts towers that hit the air as worth 4x as much
 AI_SUPPORT_SHARE = 0.33         # a Support tower makes towers near it fire 1/0.75 = 1.33x as fast (+0.33)
 RIVAL_VIEW = (8, 56, 320, 180)  # where the small live view of the AI's side goes (x, y, width, height)
 # Sending monsters ("vs AI"): spend crystals to send an extra monster to the other side straight away.
@@ -259,12 +265,15 @@ MONSTER_WALK_FRAMES = 16        # how many frames are in one full walk cycle (tw
 MONSTER_TYPES = {
     "Grunt": {"size": 1, "stride": 0.540, "speed": 2, "health": 200, "fly_height": 0, "slams": False, "cost": 10},
     "Tank": {"size": 1.6, "stride": 0.347, "speed": 1, "health": 1000, "fly_height": 0, "slams": False, "cost": 60},
-    "Flyer": {"size": 1.1, "stride": 0.6, "speed": 3, "health": 400, "fly_height": 30, "slams": False, "cost": 25},
+    "Flyer": {"size": 1.1, "stride": 0.6, "speed": 2.5, "health": 250, "fly_height": 30, "slams": False, "cost": 25},
     "Splitter": {"size": 1.2, "stride": 0.299, "speed": 1.5, "health": 600, "fly_height": 0, "slams": False,
                  "cost": 40},
     "Runner": {"size": 0.85, "stride": 0.816, "speed": 4, "health": 90, "fly_height": 0, "slams": False, "cost": 12},
     "Boss": {"size": 2, "stride": 0.193, "speed": 1, "health": 2000, "fly_height": 0, "slams": True, "cost": 400},
 }
+# Change 158: Flyer health 400 -> 250 and speed 3 -> 2.5 - with the long-range air towers now expensive (change
+# 155), the Flyer waves couldn't be stopped (they crossed a tower's range in about a second). Still tougher than
+# a Grunt and faster than the ground monsters, so it keeps its role.
 # Grunt = the standard monster. Tank = very high health, slow. Flyer = flies, faster.
 # Splitter = splits into Splitlings when beaten. Runner = very low health, extremely fast (gallops).
 # Boss = about 2x a human, slams the ground.
@@ -452,30 +461,34 @@ RECOIL = 3                      # pixels a gun kicks back when it fires
 #   (and it slows for longer, SLOW_TIME), Poison damage 3 -> 5 (and its poison hurts more, POISON_TICK_DAMAGE
 #   and POISON_PERCENT, so it is good against tanky monsters even in late waves)
 TOWER_TYPES = {
-    "Standard": {"cost": 75, "range": 10, "damage": 15, "fire_delay": 30, "targets": "Ground",
+    "Standard": {"cost": 65, "range": 10, "damage": 15, "fire_delay": 30, "targets": "Ground",
                  "placed_on": "ground", "shot_colour": (255, 170, 40),
                  "description": "Basic single-target tower. Cheap, so it's a good first defence."},
-    "Splash": {"cost": 175, "range": 8, "damage": 28, "fire_delay": 60, "targets": "Ground & Air",
+    "Splash": {"cost": 160, "range": 8, "damage": 28, "fire_delay": 60, "targets": "Ground & Air",
                "placed_on": "ground", "shot_colour": (255, 110, 30),
                "description": "Explodes on impact, damaging groups of monsters at once."},
-    "Slowing": {"cost": 100, "range": 8.5, "damage": 8, "fire_delay": 45, "targets": "Ground",
+    "Slowing": {"cost": 90, "range": 8.5, "damage": 8, "fire_delay": 45, "targets": "Ground",
                 "placed_on": "ground", "shot_colour": (120, 210, 255),
                 "description": "Low damage, but freezes ground monsters so they move at half speed."},
-    "Poison": {"cost": 400, "range": 9, "damage": 5, "fire_delay": 60, "targets": "Ground & Air",
+    "Poison": {"cost": 450, "range": 9, "damage": 5, "fire_delay": 60, "targets": "Ground & Air",
                "placed_on": "ground", "shot_colour": (120, 230, 60),
                "description": "Poisons monsters so they keep losing health. Great against tanky ones."},
-    "Sniper": {"cost": 600, "range": 15, "damage": 60, "fire_delay": 60, "targets": "Ground & Air",
+    "Sniper": {"cost": 650, "range": 15, "damage": 60, "fire_delay": 60, "targets": "Ground & Air",
                "placed_on": "ground", "shot_colour": YELLOW,
                "description": "Powerful long-range shots that can hit from across the map."},
-    "Support": {"cost": 450, "range": 7.5, "damage": 0, "fire_delay": 0, "targets": "Towers",
+    "Support": {"cost": 500, "range": 7.5, "damage": 0, "fire_delay": 0, "targets": "Towers",
                 "placed_on": "ground", "shot_colour": YELLOW,
                 "description": "Doesn't attack. Towers in its range fire 25% faster and reach 10% further."},
-    "Spikes": {"cost": 40, "range": 0, "damage": 22, "fire_delay": 0, "targets": "Ground",
+    "Spikes": {"cost": 35, "range": 0, "damage": 22, "fire_delay": 0, "targets": "Ground",
                "placed_on": "path", "shot_colour": WHITE,
                "description": "Placed on the path. Hurts monsters that walk over it, gone after 10."},
-    "Barrier": {"cost": 80, "range": 0, "damage": 0, "fire_delay": 0, "targets": "Ground",
+    "Barrier": {"cost": 70, "range": 0, "damage": 0, "fire_delay": 0, "targets": "Ground",
                 "placed_on": "path", "shot_colour": WHITE,
                 "description": "Placed on the path. Blocks monsters until they break through it."},
+    # Change 150: only in your loadout after buying it in the Store (see SHOP_ITEMS). It doesn't attack.
+    "Mine": {"cost": 300, "range": 0, "damage": 0, "fire_delay": 0, "targets": "Nothing",
+             "placed_on": "ground", "shot_colour": (150, 220, 255),
+             "description": "Doesn't attack. Digs up crystals at the end of every wave."},
 }
 MENU_ORDER = ["Standard", "Splash", "Slowing", "Poison", "Sniper", "Support", "Spikes", "Barrier"]
 
@@ -539,8 +552,32 @@ TOWER_UPGRADES = {
                   "description": "Boosted towers fire 67% faster"},
                  {"name": "Max Volume", "cost": 700, "effect": "boost", "amount": 1.1,
                   "description": "Boosted towers fire 84% faster"}]],
+    "Mine": [[{"name": "Bigger Drill", "cost": 200, "effect": "income", "amount": 1.5,
+               "description": "Digs up 50% more crystals"},
+              {"name": "Diamond Drill", "cost": 400, "effect": "income", "amount": 1.3,
+               "description": "Digs up another 30% more"}],
+             [{"name": "Night Shift", "cost": 180, "effect": "income", "amount": 1.25,
+               "description": "Digs up 25% more crystals"},
+              {"name": "Mine Carts", "cost": 350, "effect": "income", "amount": 1.2,
+               "description": "Digs up another 20% more"}]],
 }
-UPGRADE_TIERS = 2               # tiers in each upgrade path (the number of boxes next to each upgrade button)
+UPGRADE_TIERS = 2
+
+# ---------- The Crystal Mine, the Store and your loadout (change 150) ----------
+MINE_INCOME = 40                # crystals a Crystal Mine digs up at the end of every wave (more with upgrades)
+# Things to buy in the Store with coins. Coins are earned by playing: COINS_PER_WAVE for every wave you get
+# through in a game, plus COINS_WIN_BONUS for winning. They are saved in SAVE_FILE.
+SHOP_ITEMS = {"Mine": {"title": "Crystal Mine", "price": 150,
+                       "lines": ["A second way to earn crystals:", "+40 crystals after every wave,",
+                                 "more with its upgrades.", "Doesn't attack - it pays for", "itself after a few waves."]}}
+COINS_PER_WAVE = 3
+COINS_WIN_BONUS = 50
+# The loadout: the defences you take into a game (the cards in the build menu, keys 1-8). TOWER_SLOTS towers you
+# choose in the Store, plus Spikes and the Barrier, which are always in it and can't be swapped out.
+TOWER_SLOTS = 6
+DEFAULT_LOADOUT = ["Standard", "Splash", "Slowing", "Poison", "Sniper", "Support"]
+FIXED_LOADOUT = ["Spikes", "Barrier"]
+STORE_MESSAGE_FRAMES = 180      # how long a message in the Store shows (3 seconds)               # tiers in each upgrade path (the number of boxes next to each upgrade button)
 # Pixel-art look for the towers (change 132): every tower picture except the Sniper's (which is already drawn
 # that way) is rebuilt on a grid of PIXEL_BLOCK x PIXEL_BLOCK "art pixels" with hard edges, and each colour is
 # rounded to the nearest PIXEL_SHADES, so fewer shades are used. The picture files themselves are not changed.
@@ -563,6 +600,7 @@ POISON_TICK_DAMAGE = 2          # ...this much (change 153: was 1)...
 POISON_PERCENT = 0.004          # ...plus 0.4% of the monster's full health, so it still matters against tough
                                 # monsters in late waves (a 3000-health Tank loses 14 every tick)
 SPLASH_RADIUS = 40              # size of the splash explosion (change 153: was 30)
+SPLASH_AIR_BONUS = 2            # change 153: Splash explosions do 2x damage to Flyers (it's the anti-air tower)
 SPIKE_USES = 10                 # spikes disappear after 10 monsters
 # Spikes can go anywhere on the path, even on top of other spikes (change 156 - they used to snap onto a pile,
 # change 139). A monster is hurt by every spike it walks over, so 5 overlapping spikes do 5 spikes' damage (and
@@ -640,7 +678,8 @@ TARGET_MODES = ["First", "Last", "Strongest", "Closest"]
 ART_COLOURS = {"k": (22, 14, 30), "w": (255, 255, 255), "r": (230, 50, 60), "R": (140, 20, 40),
                "y": (255, 214, 64), "Y": (214, 140, 30), "o": (255, 130, 40), "b": (150, 220, 255),
                "B": (60, 130, 230), "g": (120, 230, 80), "G": (40, 130, 50), "p": (190, 110, 255),
-               "e": (150, 150, 160), "E": (80, 80, 92), "c": (255, 240, 200)}
+               "e": (150, 150, 160), "E": (80, 80, 92), "c": (255, 240, 200),
+               "n": (150, 100, 50), "N": (95, 60, 30)}
 
 HEART_ART = [".kk.kk.",
              "krrkrrk",
@@ -692,6 +731,27 @@ SNOWFLAKE_ART = ["....b....",
                  "..b.b.b..",
                  ".b..b..b.",
                  "....b...."]
+COIN_ART = ["..kkkk..",                    # a coin (the Store's money, change 150)
+            ".kyyyyk.",
+            "kyywyyYk",
+            "kywyyyYk",
+            "kyyyyyYk",
+            "kyyyyYYk",
+            ".kYYYYk.",
+            "..kkkk.."]
+MINE_ART = ["......k...kk.....",          # the Crystal Mine (change 150): crystals poking out of a rock
+            ".....kbk.kwbk....",          # with a wooden doorway
+            "....kbwBkkbBk.k..",
+            "....kbBBkkbBBkbk.",
+            "..kkkBBBkkBBBkBk.",
+            ".kEeeekkkkkkkeEk.",
+            ".kEeeknnnnnnnkeEk",
+            "kEeeekNkkkkkNkeek",
+            "kEeEeknkNNNknkeEk",
+            "kEeeeknkNNNknkeek",
+            "kEEeeknkNNNknkEEk",
+            "kEEEEknkNNNknkEEk",
+            "kkkkkkkkkkkkkkkkk"]
 BAG_ART = ["...kkk...",
            "....k....",
            "...kyk...",
