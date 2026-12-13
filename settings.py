@@ -613,6 +613,9 @@ FROST_TIME = 240                # Frost Nova: slows every monster on the map for
 FROST_COOLDOWN = 60 * FPS
 BOUNTY_TIME = 10 * FPS          # Bounty: double crystals for defeating monsters for 10 seconds
 BOUNTY_COOLDOWN = 90 * FPS
+# Change 148: the cooldowns are the same, but each hero power can only be used this many times in a game, so
+# they are saved for when they're really needed instead of being used every time they recharge
+ABILITY_MAX_USES = 3
 TARGET_MODES = ["First", "Last", "Strongest", "Closest"]
 
 # Colours of the letters used in the pixel-art pictures below ("." = see-through)

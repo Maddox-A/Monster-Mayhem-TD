@@ -589,7 +589,8 @@ class Toast:
 
 class Ability:
     """A hero power with a button in the bottom left: press its key (or click it) to use it, then it has to
-    recharge (cooldown) before it can be used again."""
+    recharge (cooldown) before it can be used again. Change 148: each one can only be used ABILITY_MAX_USES
+    times in a game (the dots along the bottom of the button show how many uses are left)."""
 
     def __init__(self, name, key_name, icon, cooldown, x, y):
         self.name = name
@@ -597,13 +598,23 @@ class Ability:
         self.icon = icon
         self.cooldown = cooldown        # frames to recharge
         self.timer = 0                  # frames left until it is ready (0 = ready)
+        self.uses_left = ABILITY_MAX_USES
         self.rect = pygame.Rect(x, y, 66, 66)
 
+    def reset(self):
+        """Ready, with every use back (a new game)."""
+        self.timer = 0
+        self.uses_left = ABILITY_MAX_USES
+
+    def has_uses_left(self):
+        return self.uses_left > 0
+
     def is_ready(self):
-        return self.timer <= 0
+        return self.timer <= 0 and self.has_uses_left()
 
     def use(self):
         self.timer = self.cooldown
+        self.uses_left = self.uses_left - 1
 
     def update(self, steps):
         """Recharges (steps = how many game frames passed - more on fast forward)."""
@@ -621,7 +632,16 @@ class Ability:
             fill = (100, 75, 150, 235)
         draw_pixel_panel(surface, self.rect, fill)
         surface.blit(self.icon, self.icon.get_rect(center=self.rect.center))
-        if not self.is_ready():
+        if not self.has_uses_left():
+            # All used up: greyed out with a red cross
+            cover = pygame.Surface((self.rect.width - 6, self.rect.height - 6), pygame.SRCALPHA)
+            cover.fill((0, 0, 0, 170))
+            surface.blit(cover, (self.rect.x + 3, self.rect.y + 3))
+            pygame.draw.line(surface, (220, 60, 60), (self.rect.x + 14, self.rect.y + 14),
+                             (self.rect.right - 14, self.rect.bottom - 14), 5)
+            pygame.draw.line(surface, (220, 60, 60), (self.rect.right - 14, self.rect.y + 14),
+                             (self.rect.x + 14, self.rect.bottom - 14), 5)
+        elif not self.is_ready():
             # Dark cover that shrinks as it recharges, and the seconds left
             left = self.timer / self.cooldown
             cover = pygame.Surface((self.rect.width - 6, int((self.rect.height - 6) * left)), pygame.SRCALPHA)
@@ -636,6 +656,17 @@ class Ability:
         if selected:
             pygame.draw.rect(surface, (255, 80, 60), self.rect.inflate(6, 6), 3)
         draw_pixel_text(surface, self.key_name, 18, YELLOW, (self.rect.x + 10, self.rect.y + 10))
+        # One small square for each use: gold = still to use, dark = used
+        dot_gap = 12
+        first_x = self.rect.centerx - dot_gap * (ABILITY_MAX_USES - 1) // 2
+        for number in range(ABILITY_MAX_USES):
+            dot = pygame.Rect(0, 0, 8, 8)
+            dot.center = (first_x + number * dot_gap, self.rect.bottom - 9)
+            if number < self.uses_left:
+                pygame.draw.rect(surface, YELLOW, dot)
+            else:
+                pygame.draw.rect(surface, (60, 55, 70), dot)
+            pygame.draw.rect(surface, BLACK, dot, 1)
 
 
 class AmbientParticle:

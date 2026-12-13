@@ -4070,7 +4070,7 @@ class Game:
         self.paused = False
         self.show_damage = True
         for ability in self.abilities:
-            ability.timer = 0
+            ability.reset()             # ready, with all its uses back
 
     def play_sound(self, name):
         if self.sound_on:
@@ -4340,9 +4340,13 @@ class Game:
     # ----- Hero powers and keys -----
     def use_ability(self, number):
         """Uses hero power 0 (Meteor Strike), 1 (Frost Nova) or 2 (Bounty).
-        Validation: it must be ready, otherwise a "nope" sound and a message."""
+        Validation: it must have uses left (change 148) and be ready, otherwise a "nope" sound and a message."""
         ability = self.abilities[number]
         mouse = get_mouse_position()
+        if not ability.has_uses_left():
+            self.messages.append(FloatingText(mouse[0], mouse[1] - 20, "No uses left this game!", HEALTH_RED, 22, 50))
+            self.play_sound("nope")
+            return
         if not ability.is_ready():
             self.messages.append(FloatingText(mouse[0], mouse[1] - 20, "Recharging...", (200, 200, 200), 22, 40))
             self.play_sound("nope")
