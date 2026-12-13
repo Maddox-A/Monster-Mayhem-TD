@@ -457,22 +457,24 @@ RECOIL = 3                      # pixels a gun kicks back when it fires
 # Change 155: every defence costs more (a tester reached wave 25 and then didn't need to do anything). The start
 # crystals (DIFFICULTIES) only buy the basic towers - Standard, Splash, Slowing - and spikes / barriers. Poison,
 # Support and Sniper cost more than you start with, so they have to be saved up for.
+# Change 173: more damage for the other towers (the Sniper's 60 made them feel weak): Standard 15 -> 20,
+# Splash 28 -> 34, Slowing 8 -> 12, Poison 5 -> 8.
 # Change 151: the Sniper costs the most (was 200) - it could be bought straight away in wave 1.
 # Change 153: Slowing, Poison and Splash made stronger so they are worth using (they were rarely picked):
 #   Splash damage 22 -> 28 (and a bigger explosion, SPLASH_RADIUS), Slowing damage 5 -> 8 and range 7.5 -> 8.5
 #   (and it slows for longer, SLOW_TIME), Poison damage 3 -> 5 (and its poison hurts more, POISON_TICK_DAMAGE
 #   and POISON_PERCENT, so it is good against tanky monsters even in late waves)
 TOWER_TYPES = {
-    "Standard": {"cost": 65, "range": 10, "damage": 15, "fire_delay": 30, "targets": "Ground",
+    "Standard": {"cost": 65, "range": 10, "damage": 20, "fire_delay": 30, "targets": "Ground",
                  "placed_on": "ground", "shot_colour": (255, 170, 40),
                  "description": "Basic single-target tower. Cheap, so it's a good first defence."},
-    "Splash": {"cost": 160, "range": 8, "damage": 28, "fire_delay": 60, "targets": "Ground & Air",
+    "Splash": {"cost": 160, "range": 8, "damage": 34, "fire_delay": 60, "targets": "Ground & Air",
                "placed_on": "ground", "shot_colour": (255, 110, 30),
                "description": "Explodes on impact, damaging groups of monsters at once."},
-    "Slowing": {"cost": 90, "range": 8.5, "damage": 8, "fire_delay": 45, "targets": "Ground",
+    "Slowing": {"cost": 90, "range": 8.5, "damage": 12, "fire_delay": 45, "targets": "Ground",
                 "placed_on": "ground", "shot_colour": (120, 210, 255),
                 "description": "Low damage, but freezes ground monsters so they move at half speed."},
-    "Poison": {"cost": 450, "range": 9, "damage": 5, "fire_delay": 60, "targets": "Ground & Air",
+    "Poison": {"cost": 450, "range": 9, "damage": 8, "fire_delay": 60, "targets": "Ground & Air",
                "placed_on": "ground", "shot_colour": (120, 230, 60),
                "description": "Poisons monsters so they keep losing health. Great against tanky ones."},
     "Sniper": {"cost": 650, "range": 15, "damage": 60, "fire_delay": 60, "targets": "Ground & Air",
