@@ -1231,6 +1231,8 @@ class Board:
         """Builds a defence (already checked with can_place) and pays for it. Returns the new defence."""
         pictures = self.game.tower_pictures
         self.crystals = self.crystals - TOWER_TYPES[name]["cost"]
+        if self is self.game.player:
+            self.game.stats["crystals_spent"] = self.game.stats["crystals_spent"] + TOWER_TYPES[name]["cost"]
         if name == "Spikes":
             new_thing = Spikes(x, y, pictures["Spikes"]["picture"])
             self.spikes.append(new_thing)
@@ -1487,6 +1489,8 @@ class Board:
         self.crystals = self.crystals - upgrade["cost"]
         tower.upgrades.append(upgrade["name"])
         tower.spent = tower.spent + upgrade["cost"]
+        if self is self.game.player:
+            self.game.stats["crystals_spent"] = self.game.stats["crystals_spent"] + upgrade["cost"]
         return True
 
     def get_sell_price(self, thing):
@@ -1981,6 +1985,8 @@ class Game:
         # Shown when the player's health reaches 0
         self.game_over = False
         self.game_over_button = Button(WIDTH // 2 - 130, 584, 260, 64, "Main Menu", BLUE)     # (on the results box)
+        self.history_button = Button(WIDTH // 2 - 420, 584, 260, 64, "History", (120, 70, 160))   # (change 175)
+        self.history_return = "playing"     # the screen the History screen's Back button goes back to
 
         # Testing buttons: speed up the game (bottom right of the game screen)...
         self.speed_button = Button(1214, 656, 52, 52, "Speed", GREY,
@@ -2259,6 +2265,9 @@ class Game:
                 elif self.settings_button.is_clicked(event):
                     self.show_settings = True
 
+            elif self.state == "history":
+                if self.back_button.is_clicked(event):
+                    self.change_screen(self.history_return)
             elif self.state == "towers_info" or self.state == "store":
                 if self.back_button.is_clicked(event):
                     self.change_screen("main_menu")
@@ -2300,6 +2309,9 @@ class Game:
             # Game over: only the Main Menu button works
             if self.game_over_button.is_clicked(event):
                 self.change_screen("main_menu")
+            elif self.history_button.is_clicked(event):
+                self.history_return = "playing"
+                self.change_screen("history")
             return
         if event.type == pygame.KEYDOWN and event.key == pygame.K_p:
             self.paused = not self.paused
@@ -3113,6 +3125,8 @@ class Game:
             self.draw_coming_soon("Towers & Monsters")
         elif self.state == "store":
             self.draw_store()
+        elif self.state == "history":
+            self.draw_history()
         elif self.state == "map_select":
             self.draw_map_select()
         elif self.state == "playing":
@@ -4264,6 +4278,7 @@ class Game:
         # Coins earned for the Store (change 150)
         draw_pixel_text(self.screen, "+" + str(self.coins_earned) + " coins", 26, YELLOW, (panel.x + 200, panel.y + 460))
         self.game_over_button.draw(self.screen, can_hover=can_hover)
+        self.history_button.draw(self.screen, can_hover=can_hover)
 
     def draw_game(self):
         """The game screen: the map, the side being shown (defences, monsters, effects), then everything on top.
@@ -4596,6 +4611,10 @@ class Game:
                     data["owned"].append(name)
         if "loadout" in loaded and self.is_valid_loadout(loaded["loadout"], data["owned"]):
             data["loadout"] = loaded["loadout"]
+        if "history" in loaded and isinstance(loaded["history"], list):
+            for entry in loaded["history"]:
+                if self.is_valid_history_entry(entry) and len(data["history"]) < HISTORY_LENGTH:
+                    data["history"].append(entry)
         # Change 174: the saved games - 3 slots for each map; any slot that isn't a valid saved game is emptied
         if "slots" in loaded and isinstance(loaded["slots"], dict):
             for key in loaded["slots"]:
@@ -4636,6 +4655,77 @@ class Game:
         """The cards in the build menu, in order (keys 1-8): the loadout, then Spikes and the Barrier."""
         return self.save_data["loadout"] + FIXED_LOADOUT
 
+    def record_history(self):
+        """Change 175: remembers this game at the top of the list of the last HISTORY_LENGTH games."""
+        if self.player_won():
+            result = "Won"
+        else:
+            result = "Lost"
+        entry = {"result": result, "map": self.selected_map, "difficulty": self.selected_difficulty,
+                 "mode": self.selected_mode, "wave": self.waves.wave_number, "seconds": self.stats["frames"] // FPS,
+                 "spent": int(self.stats["crystals_spent"]), "earned": int(self.stats["crystals_earned"]),
+                 "defeated": int(self.stats["defeated"]), "stars": self.get_stars()}
+        history = [entry]
+        for old in self.save_data["history"]:
+            if len(history) < HISTORY_LENGTH:
+                history.append(old)
+        self.save_data["history"] = history
+
+    def is_valid_history_entry(self, entry):
+        """Validation for one game read from the save file."""
+        if not isinstance(entry, dict):
+            return False
+        if entry.get("result") not in ["Won", "Lost"] or entry.get("difficulty") not in DIFFICULTIES:
+            return False
+        if entry.get("mode") not in GAME_MODES or entry.get("map") not in [0, 1, 2]:
+            return False
+        for key in ["wave", "seconds", "spent", "earned", "defeated", "stars"]:
+            if not isinstance(entry.get(key), int) or entry[key] < 0:
+                return False
+        return entry["stars"] <= 3
+
+    def draw_history(self):
+        """The last 10 games (change 175): result, map, difficulty, how far, time, crystals spent and earned,
+        monsters defeated and stars. The newest is at the top."""
+        self.screen.blit(self.menu_background, (0, 0))
+        shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        shade.fill((0, 0, 0, 140))
+        self.screen.blit(shade, (0, 0))
+        draw_pixel_text(self.screen, "GAME HISTORY", 56, YELLOW, (WIDTH // 2, 50))
+        names = ["Night Meadow", "Dusty Dunes", "Frozen Falls"]
+        columns = [("Result", 90), ("Map", 215), ("Level", 345), ("Wave", 440), ("Time", 530), ("Spent", 630),
+                   ("Earned", 740), ("Defeated", 850), ("Stars", 960)]
+        panel = pygame.Rect(60, 95, 1160, 480)
+        draw_pixel_panel(self.screen, panel, (20, 14, 34, 235))
+        for title, x in columns:
+            draw_pixel_text(self.screen, title, 20, (200, 200, 230), (x + 60, 122))
+        history = self.save_data["history"]
+        if len(history) == 0:
+            draw_pixel_text(self.screen, "No games yet - go and play one!", 28, WHITE, (WIDTH // 2, 330))
+        for number in range(len(history)):
+            entry = history[number]
+            y = 160 + number * 40
+            if number % 2 == 0:
+                row = pygame.Surface((panel.width - 20, 36), pygame.SRCALPHA)
+                row.fill((255, 255, 255, 18))
+                self.screen.blit(row, (panel.x + 10, y - 18))
+            if entry["result"] == "Won":
+                colour = (120, 255, 130)
+            else:
+                colour = (255, 110, 100)
+            minutes = entry["seconds"] // 60
+            time_text = str(minutes) + ":" + str(entry["seconds"] % 60).zfill(2)
+            values = [entry["result"], names[entry["map"]], entry["difficulty"] + " " + entry["mode"].replace("vs AI", "AI"),
+                      str(entry["wave"]) + "/" + str(len(WAVES)), time_text, str(entry["spent"]),
+                      str(entry["earned"]), str(entry["defeated"]), str(entry["stars"]) + "/3"]
+            for column in range(len(columns)):
+                if column == 0:
+                    text_colour = colour
+                else:
+                    text_colour = WHITE
+                draw_pixel_text(self.screen, values[column], 20, text_colour, (columns[column][1] + 60, y))
+        self.back_button.draw(self.screen, can_hover=not self.show_quit_popup)
+
     def award_coins(self):
         """At the end of a game: COINS_PER_WAVE for every wave got through, plus COINS_WIN_BONUS for winning.
         Saved straight away, and shown on the results screen (coins_earned)."""
@@ -4644,6 +4734,7 @@ class Game:
         if self.player_won():
             self.coins_earned = self.coins_earned + COINS_WIN_BONUS
         self.save_data["coins"] = self.save_data["coins"] + self.coins_earned
+        self.record_history()
         self.save()
 
     def save(self):
@@ -4668,6 +4759,7 @@ class Game:
     def reset_extras(self):
         """Everything for the game feel, hero powers and stats, back to the start (a new game)."""
         self.stats = {"defeated": 0, "crystals_earned": 0, "damage": 0, "health_lost": 0, "frames": 0,
+                      "crystals_spent": 0,
                       "best_combo": 0}
         self.next_wave_timer = None     # frames until the next wave starts by itself (None = not counting)
         self.wave_start_health = START_HEALTH
