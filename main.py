@@ -2494,7 +2494,11 @@ class Game:
 
             # While the tutorial question is open, only Yes and No work (change 178)
             if self.show_tutorial_popup:
-                if self.yes_button.is_clicked(event):
+                if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and self.get_dont_show_rect().collidepoint(event.pos):
+                    # the "Don't show this again" tick box (change 184) - saved straight away
+                    self.save_data["hide_tutorial_prompt"] = not self.save_data["hide_tutorial_prompt"]
+                    self.save()
+                elif self.yes_button.is_clicked(event):
                     self.show_tutorial_popup = False
                     self.start_tutorial()
                 elif self.no_button.is_clicked(event):
@@ -2578,7 +2582,7 @@ class Game:
             elif self.state == "main_menu":
                 if self.battle_button.is_clicked(event):
                     # Play the tutorial first? (only asked until the tutorial has been completed once)
-                    if "tutorial" in self.save_data["achievements"]:
+                    if "tutorial" in self.save_data["achievements"] or self.save_data["hide_tutorial_prompt"]:
                         self.change_screen("map_select")
                     else:
                         self.show_tutorial_popup = True
@@ -4084,6 +4088,19 @@ class Game:
         draw_pixel_text(self.screen, "10 easy waves that show you everything", 24, YELLOW, (WIDTH // 2, HEIGHT // 2 - 20))
         self.yes_button.draw(self.screen)
         self.no_button.draw(self.screen)
+        # The tick box: "Don't show this again" (the tutorial is still on the map select screen)
+        area = self.get_dont_show_rect()
+        box = pygame.Rect(area.x, area.y + 4, 24, 24)
+        pygame.draw.rect(self.screen, (15, 15, 15), box)
+        pygame.draw.rect(self.screen, WHITE, box, 2)
+        if self.save_data["hide_tutorial_prompt"]:
+            pygame.draw.line(self.screen, (120, 255, 130), (box.x + 4, box.centery), (box.x + 10, box.bottom - 5), 4)
+            pygame.draw.line(self.screen, (120, 255, 130), (box.x + 10, box.bottom - 5), (box.right - 4, box.y + 4), 4)
+        draw_pixel_text(self.screen, "Don't show this again", 20, WHITE, (box.right + 12 + 90, box.centery))
+
+    def get_dont_show_rect(self):
+        """The tick box and its writing - clicking anywhere on it ticks or unticks it."""
+        return pygame.Rect(WIDTH // 2 - 120, HEIGHT // 2 + 86, 260, 32)
 
     def finish_tutorial(self):
         """The tutorial was beaten: the achievement and a bonus of coins for the Store (the first time only).
@@ -4994,7 +5011,7 @@ class Game:
         """Loads the achievements, best waves, coins, things bought in the Store and the loadout from SAVE_FILE.
         Validation: a missing, broken or edited file just gives a fresh save instead of crashing."""
         data = {"achievements": [], "best_waves": {}, "coins": 0, "owned": [], "loadout": list(DEFAULT_LOADOUT),
-                "slots": {}, "history": []}
+                "slots": {}, "history": [], "hide_tutorial_prompt": False}
         try:
             with open(SAVE_FILE, "r") as file:
                 loaded = json.load(file)
@@ -5020,6 +5037,8 @@ class Game:
                     data["owned"].append(name)
         if "loadout" in loaded and self.is_valid_loadout(loaded["loadout"], data["owned"]):
             data["loadout"] = loaded["loadout"]
+        if loaded.get("hide_tutorial_prompt") is True:
+            data["hide_tutorial_prompt"] = True
         if "history" in loaded and isinstance(loaded["history"], list):
             for entry in loaded["history"]:
                 if self.is_valid_history_entry(entry) and len(data["history"]) < HISTORY_LENGTH:
