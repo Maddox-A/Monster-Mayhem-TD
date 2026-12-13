@@ -1,0 +1,6 @@
+{
+    // Change 138: the Run (play) button types a very long command into the terminal (the OneDrive path is long).
+    // PowerShell colours it in one letter at a time, which was slow - Command Prompt shows it instantly.
+    // (Only for this project. Delete this file to go back to PowerShell.)
+    "terminal.integrated.defaultProfile.windows": "Command Prompt"
+}

@@ -1,0 +1,10 @@
+# Made by Python on its own
+__pycache__/
+*.pyc
+
+# Personal save files (coins, achievements) - not code
+save_data.json
+showcase_save.json
+
+# Sounds the game makes by itself the first time it runs (assets/Sounds)
+assets/Sounds/

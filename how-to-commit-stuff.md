@@ -6,7 +6,8 @@ Now it's staged.
 Confirm with git status
 > git status
 
-Should show the file in green. If it's green it's been staged. If not, it's not.
+Should show the file in green. If it's green it's been staged. If
+not, it's not.
 STage is basically a state between being committed and not. 
 
 Now it's in stage, commit it.
