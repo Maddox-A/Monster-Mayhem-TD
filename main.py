@@ -842,13 +842,48 @@ class Tower:
 
     def get_multiplier(self, effect):
         """How much the upgrades bought improve one thing about it (e.g. "range"): 1 = no upgrade,
-        1.25 = 25% better. (If two upgrades improved the same thing, they would multiply together.)"""
+        1.25 = 25% better. If two upgrades improve the same thing, they multiply together."""
         multiplier = 1
         if self.kind in TOWER_UPGRADES:
-            for upgrade in TOWER_UPGRADES[self.kind]:
-                if upgrade["name"] in self.upgrades and upgrade["effect"] == effect:
-                    multiplier = multiplier * upgrade["amount"]
+            for path in TOWER_UPGRADES[self.kind]:
+                for upgrade in path:
+                    if upgrade["name"] in self.upgrades and upgrade["effect"] == effect:
+                        multiplier = multiplier * upgrade["amount"]
         return multiplier
+
+    def get_tier(self, path_number):
+        """How many tiers of upgrade path 0 or 1 have been bought (0, 1 or 2). Change 142."""
+        if self.kind not in TOWER_UPGRADES:
+            return 0
+        if path_number < 0 or path_number >= len(TOWER_UPGRADES[self.kind]):
+            return 0
+        tier = 0
+        for upgrade in TOWER_UPGRADES[self.kind][path_number]:
+            if upgrade["name"] in self.upgrades:
+                tier = tier + 1
+        return tier
+
+    def get_next_upgrade(self, path_number):
+        """The next upgrade that can be bought on path 0 or 1, or None if that path is maxed (or doesn't
+        exist). Tiers are bought in order, so this is the first one on the path not bought yet."""
+        if self.kind not in TOWER_UPGRADES:
+            return None
+        if path_number < 0 or path_number >= len(TOWER_UPGRADES[self.kind]):
+            return None
+        tier = self.get_tier(path_number)
+        path = TOWER_UPGRADES[self.kind][path_number]
+        if tier >= len(path):
+            return None
+        return path[tier]
+
+    def is_fully_upgraded(self):
+        """True when every tier of every path has been bought."""
+        if self.kind not in TOWER_UPGRADES:
+            return False
+        for path_number in range(len(TOWER_UPGRADES[self.kind])):
+            if self.get_next_upgrade(path_number) is not None:
+                return False
+        return True
 
     def get_range(self):
         """Range in pixels (10% further when boosted by a Support tower, and further with a range upgrade)."""
@@ -1391,12 +1426,13 @@ class Board:
 
     # ----- Upgrading and selling -----
     def buy_upgrade(self, tower, number):
-        """Buys upgrade number 0 or 1 for one of this side's towers. Returns True if it was bought.
-        Validation: not if it has no such upgrade, already has it, or this side can't afford it."""
-        if tower.kind not in TOWER_UPGRADES or number < 0 or number >= len(TOWER_UPGRADES[tower.kind]):
+        """Buys the next tier of upgrade path number 0 or 1 for one of this side's towers (change 142: each
+        path has 2 tiers, bought in order). Returns True if it was bought.
+        Validation: not if it has no such path, the path is already maxed, or this side can't afford it."""
+        upgrade = tower.get_next_upgrade(number)
+        if upgrade is None:
             return False
-        upgrade = TOWER_UPGRADES[tower.kind][number]
-        if upgrade["name"] in tower.upgrades or self.crystals < upgrade["cost"]:
+        if self.crystals < upgrade["cost"]:
             return False
         self.crystals = self.crystals - upgrade["cost"]
         tower.upgrades.append(upgrade["name"])
@@ -3281,7 +3317,7 @@ class Game:
             height = 130
         else:
             return None
-        width = 300
+        width = 340                                 # (wider for change 142: room for the tier boxes)
         right_limit = WIDTH - 10
         if self.menu_open:
             right_limit = WIDTH - MENU_WIDTH - 40
@@ -3296,8 +3332,13 @@ class Game:
         return pygame.Rect(x, y, width, height)
 
     def get_upgrade_button(self, panel, number):
-        """Upgrade 0 or 1 in the box."""
-        return pygame.Rect(panel.x + 10, panel.y + 92 + number * 72, panel.width - 20, 64)
+        """The button for upgrade path 0 or 1 in the box (the tier boxes go to its right)."""
+        return pygame.Rect(panel.x + 10, panel.y + 92 + number * 72, panel.width - 60, 64)
+
+    def get_tier_box(self, button, tier):
+        """One of the small boxes to the right of an upgrade button, showing whether that tier is bought.
+        Tier 0 (the first one bought) is the bottom box, so they fill up from the bottom like a bar."""
+        return pygame.Rect(button.right + 9, button.bottom - 28 - tier * 36, 30, 28)
 
     def get_sell_button(self, panel):
         return pygame.Rect(panel.x + 10, panel.bottom - 52, panel.width - 20, 42)
@@ -3364,33 +3405,50 @@ class Game:
             self.screen.blit(text, text.get_rect(center=(panel.centerx, y + 10)))
             y = y + 22
 
-        # The two upgrades: name and price, what it does. Bought ones are green.
+        # The two upgrade paths (change 142): each button shows the NEXT tier to buy on that path - its name,
+        # price and what it does - and the boxes to its right show the tiers bought (grey = not yet, green =
+        # bought). When both tiers are bought the button turns green and says MAX.
         if thing in self.player.towers and thing.kind in TOWER_UPGRADES:
             for number in range(len(TOWER_UPGRADES[thing.kind])):
-                upgrade = TOWER_UPGRADES[thing.kind][number]
+                path = TOWER_UPGRADES[thing.kind][number]
+                tier = thing.get_tier(number)
+                upgrade = thing.get_next_upgrade(number)
+                maxed = upgrade is None
+                if maxed:
+                    upgrade = path[len(path) - 1]           # show the last one bought
                 button = self.get_upgrade_button(panel, number)
-                bought = upgrade["name"] in thing.upgrades
                 affordable = self.player.crystals >= upgrade["cost"]
-                if bought:
+                if maxed:
                     colour = (40, 110, 50)
                 elif button.collidepoint(mouse) and affordable:
                     colour = (85, 85, 85)
                 else:
                     colour = (55, 55, 55)
                 pygame.draw.rect(self.screen, colour, button, border_radius=8)
-                if not bought and affordable:
+                if not maxed and affordable:
                     pygame.draw.rect(self.screen, YELLOW, button, 2, border_radius=8)
                 name_text = get_font(24).render(upgrade["name"], True, WHITE)
                 self.screen.blit(name_text, (button.x + 10, button.y + 8))
-                if bought:
-                    price_text = get_font(22).render("Bought", True, (170, 255, 170))
+                if maxed:
+                    price_text = get_font(22).render("MAX", True, (170, 255, 170))
                 elif affordable:
                     price_text = get_font(24).render(str(upgrade["cost"]), True, YELLOW)
                 else:
                     price_text = get_font(24).render(str(upgrade["cost"]), True, RED)
                 self.screen.blit(price_text, (button.right - 10 - price_text.get_width(), button.y + 8))
                 description = get_font(19).render(upgrade["description"], True, (200, 200, 200))
+                if description.get_width() > button.width - 20:      # too long to fit: use smaller writing
+                    description = get_font(16).render(upgrade["description"], True, (200, 200, 200))
                 self.screen.blit(description, (button.x + 10, button.y + 38))
+                # The tier boxes
+                for box_tier in range(len(path)):
+                    box = self.get_tier_box(button, box_tier)
+                    if box_tier < tier:
+                        pygame.draw.rect(self.screen, (70, 190, 80), box, border_radius=4)
+                        pygame.draw.rect(self.screen, (170, 255, 170), box, 2, border_radius=4)
+                    else:
+                        pygame.draw.rect(self.screen, (80, 80, 80), box, border_radius=4)
+                        pygame.draw.rect(self.screen, (130, 130, 130), box, 2, border_radius=4)
 
         # Sell: gives back SELL_RATE of everything spent on it
         button = self.get_sell_button(panel)
@@ -4136,7 +4194,7 @@ class Game:
             if len(self.player.towers) >= 10:
                 self.unlock("architect")
             for tower in self.player.towers:
-                if len(tower.upgrades) >= 2:
+                if tower.is_fully_upgraded():
                     self.unlock("fully_loaded")
             # Solo: every wave beaten = VICTORY!
             if (self.rival is None and not self.game_over and self.waves.wave_number > 0

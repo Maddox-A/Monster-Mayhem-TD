@@ -454,36 +454,66 @@ TOWER_TYPES = {
 }
 MENU_ORDER = ["Standard", "Splash", "Slowing", "Poison", "Sniper", "Support", "Spikes", "Barrier"]
 
-# Upgrades: every tower has 2, bought (once each) from the box that opens when you click the tower.
+# Upgrades (change 142): every tower has 2 upgrade PATHS (the 2 buttons in the box that opens when you click
+# the tower) and each path has 2 TIERS, bought in order - tier 1 first, then tier 2. The boxes next to each
+# button show how many tiers of that path are bought (grey = not yet, green = bought). Tier 2 costs more and
+# needs tier 1 first, so a fully upgraded tower is a big investment.
+#   TOWER_UPGRADES[kind][path][tier] is one upgrade (path and tier are 0 or 1)
 #   effect: what it improves - "range" (reach), "speed" (fires faster), "damage", "splash" (explosion size),
 #           "effect" (how long the slow or poison lasts), "boost" (how much a Support tower speeds others up)
-#   amount: how much: 1.25 = 25% more (for "boost" it is how many times faster boosted towers fire)
+#   amount: how much: 1.25 = 25% more. Two upgrades that improve the same thing multiply together.
+#           (for "boost" it is how many times faster boosted towers fire)
 TOWER_UPGRADES = {
-    "Standard": [{"name": "Long Barrel", "cost": 60, "effect": "range", "amount": 1.25,
-                  "description": "Shoots 25% further"},
-                 {"name": "Rapid Fire", "cost": 90, "effect": "speed", "amount": 1.4,
-                  "description": "Fires 40% faster"}],
-    "Splash": [{"name": "Bigger Blast", "cost": 100, "effect": "splash", "amount": 1.6,
-                "description": "Explosions are 60% bigger"},
-               {"name": "Heavy Shells", "cost": 150, "effect": "damage", "amount": 1.6,
-                "description": "Explosions do 60% more damage"}],
-    "Slowing": [{"name": "Deep Freeze", "cost": 70, "effect": "effect", "amount": 2,
-                 "description": "Monsters stay slowed twice as long"},
-                {"name": "Frost Reach", "cost": 60, "effect": "range", "amount": 1.3,
-                 "description": "Reaches 30% further"}],
-    "Poison": [{"name": "Strong Toxin", "cost": 90, "effect": "damage", "amount": 2,
-                "description": "Darts and poison do twice the damage"},
-               {"name": "Lingering Poison", "cost": 80, "effect": "effect", "amount": 2,
-                "description": "Poison lasts twice as long"}],
-    "Sniper": [{"name": "Armour Piercing", "cost": 200, "effect": "damage", "amount": 1.75,
-                "description": "Shots do 75% more damage"},
-               {"name": "Quick Reload", "cost": 180, "effect": "speed", "amount": 1.5,
-                "description": "Fires 50% faster"}],
-    "Support": [{"name": "Bass Boost", "cost": 120, "effect": "range", "amount": 1.3,
-                 "description": "Boosts towers 30% further away"},
-                {"name": "Overdrive", "cost": 200, "effect": "boost", "amount": 1.67,
-                 "description": "Boosted towers fire 67% faster (not 33%)"}],
+    "Standard": [[{"name": "Long Barrel", "cost": 60, "effect": "range", "amount": 1.25,
+                   "description": "Shoots 25% further"},
+                  {"name": "Hardened Bullets", "cost": 170, "effect": "damage", "amount": 1.5,
+                   "description": "Bullets do 50% more damage"}],
+                 [{"name": "Rapid Fire", "cost": 90, "effect": "speed", "amount": 1.4,
+                   "description": "Fires 40% faster"},
+                  {"name": "Gatling Gun", "cost": 240, "effect": "speed", "amount": 1.5,
+                   "description": "Fires another 50% faster"}]],
+    "Splash": [[{"name": "Bigger Blast", "cost": 100, "effect": "splash", "amount": 1.6,
+                 "description": "Explosions are 60% bigger"},
+                {"name": "Long Range Mortar", "cost": 200, "effect": "range", "amount": 1.3,
+                 "description": "Shoots 30% further"}],
+               [{"name": "Heavy Shells", "cost": 150, "effect": "damage", "amount": 1.6,
+                 "description": "Explosions do 60% more damage"},
+                {"name": "Mega Shells", "cost": 320, "effect": "damage", "amount": 1.5,
+                 "description": "Explosions do another 50% more"}]],
+    "Slowing": [[{"name": "Deep Freeze", "cost": 70, "effect": "effect", "amount": 2,
+                  "description": "Monsters stay slowed twice as long"},
+                 {"name": "Ice Storm", "cost": 160, "effect": "speed", "amount": 1.6,
+                  "description": "Fires 60% faster"}],
+                [{"name": "Frost Reach", "cost": 60, "effect": "range", "amount": 1.3,
+                  "description": "Reaches 30% further"},
+                 {"name": "Frostbite", "cost": 140, "effect": "damage", "amount": 2,
+                  "description": "Ice shots do twice the damage"}]],
+    "Poison": [[{"name": "Strong Toxin", "cost": 90, "effect": "damage", "amount": 2,
+                 "description": "Darts and poison do twice the damage"},
+                {"name": "Deadly Toxin", "cost": 230, "effect": "damage", "amount": 1.5,
+                 "description": "Darts and poison do 50% more again"}],
+               [{"name": "Lingering Poison", "cost": 80, "effect": "effect", "amount": 2,
+                 "description": "Poison lasts twice as long"},
+                {"name": "Quick Darts", "cost": 180, "effect": "speed", "amount": 1.5,
+                 "description": "Fires 50% faster"}]],
+    "Sniper": [[{"name": "Armour Piercing", "cost": 200, "effect": "damage", "amount": 1.75,
+                 "description": "Shots do 75% more damage"},
+                {"name": "Deadly Aim", "cost": 450, "effect": "damage", "amount": 1.6,
+                 "description": "Shots do another 60% more"}],
+               [{"name": "Quick Reload", "cost": 180, "effect": "speed", "amount": 1.5,
+                 "description": "Fires 50% faster"},
+                {"name": "Semi-Auto", "cost": 420, "effect": "speed", "amount": 1.6,
+                 "description": "Fires another 60% faster"}]],
+    "Support": [[{"name": "Bass Boost", "cost": 120, "effect": "range", "amount": 1.3,
+                  "description": "Boosts towers 30% further away"},
+                 {"name": "Surround Sound", "cost": 220, "effect": "range", "amount": 1.25,
+                  "description": "Boosts towers 25% further again"}],
+                [{"name": "Overdrive", "cost": 200, "effect": "boost", "amount": 1.67,
+                  "description": "Boosted towers fire 67% faster"},
+                 {"name": "Max Volume", "cost": 450, "effect": "boost", "amount": 1.2,
+                  "description": "Boosted towers fire twice as fast"}]],
 }
+UPGRADE_TIERS = 2               # tiers in each upgrade path (the number of boxes next to each upgrade button)
 # Pixel-art look for the towers (change 132): every tower picture except the Sniper's (which is already drawn
 # that way) is rebuilt on a grid of PIXEL_BLOCK x PIXEL_BLOCK "art pixels" with hard edges, and each colour is
 # rounded to the nearest PIXEL_SHADES, so fewer shades are used. The picture files themselves are not changed.
@@ -674,7 +704,7 @@ ACHIEVEMENTS = [("monster_mash", "Monster Mash", "Defeat your first monster"),
                 ("pest_control", "Pest Control", "Defeat 100 monsters in one game"),
                 ("giant_slayer", "Giant Slayer", "Defeat a Boss"),
                 ("not_today", "Not Today!", "Beat a wave without losing health"),
-                ("fully_loaded", "Fully Loaded", "Buy both upgrades on one tower"),
+                ("fully_loaded", "Fully Loaded", "Buy every upgrade on one tower"),
                 ("architect", "Architect", "Have 10 towers at once"),
                 ("hoarder", "Crystal Hoarder", "Save up 1000 crystals"),
                 ("early_bird", "Early Bird", "Call a wave early"),
