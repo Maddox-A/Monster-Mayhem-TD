@@ -718,6 +718,7 @@ class Monster(TestMonster):
             for barrier in barriers:
                 if distance_between(self.x, self.y, barrier.x, barrier.y) < 30:
                     barrier.health = barrier.health - 2
+                    barrier.register_hit(self.x, self.y)      # (shakes and sparks - change 183)
                     return
 
         TestMonster.update(self)            # move along the waypoints
@@ -1145,70 +1146,60 @@ class Barrier:
         self.picture = picture
         self.health = BARRIER_HEALTH
         self.spent = TOWER_TYPES["Barrier"]["cost"]     # crystals spent on it (for selling)
-        self.cooldown = 0                   # frames until it can lash out again (change 180)
-        self.attack_timer = 0               # frames left of the lashing animation
-        self.target_point = (x, y)          # where the last lash went (towards the monster)
+        self.hit_timer = 0                  # frames left of the "being attacked" animation (change 183)
+        self.hit_from = (x, y)              # where the attacking monster is (the sparks fly from there)
+        self.hits_taken = 0                 # counts the hits, so the sparks look different each time
 
-    def update(self, monsters):
-        """Change 180: the barrier fights back. A ground monster close to it (from any side) gets lashed by the
-        barbed wire for BARRIER_DAMAGE every BARRIER_ATTACK_DELAY frames. Flyers fly over it and aren't touched."""
-        if self.cooldown > 0:
-            self.cooldown = self.cooldown - 1
-        if self.attack_timer > 0:
-            self.attack_timer = self.attack_timer - 1
-        if self.cooldown > 0:
-            return
-        nearest = None
-        nearest_distance = BARRIER_REACH
-        for monster in monsters:
-            if monster.is_flying() or monster.just_defeated:
-                continue
-            distance = distance_between(self.x, self.y, monster.x, monster.y)
-            if distance <= nearest_distance:
-                nearest = monster
-                nearest_distance = distance
-        if nearest is not None:
-            nearest.take_damage(BARRIER_DAMAGE)
-            nearest.flash_timer = HIT_FLASH_FRAMES
-            self.cooldown = BARRIER_ATTACK_DELAY
-            self.attack_timer = BARRIER_ATTACK_FRAMES
-            self.target_point = (nearest.x, nearest.y - 18)
+    def register_hit(self, from_x, from_y):
+        """Change 183: a monster is attacking this barrier from (from_x, from_y) - from ANY side. The barrier
+        rattles, claw-slash marks and sparks show where it is being hit. The monster itself does the damage
+        (see Monster.update). Flyers never get here: they fly over the barrier."""
+        self.hit_timer = BARRIER_HIT_FRAMES
+        self.hit_from = (from_x, from_y)
+        self.hits_taken = self.hits_taken + 1
 
-    def draw_lash(self, surface):
-        """The attack animation: 3 jagged barbed-wire lines whip from the barrier towards the monster (whichever
-        side it is on), with sparks at the end, and the barrier shakes."""
-        if self.attack_timer <= 0:
+    def update(self, monsters=None):
+        """Counts the animation down (called every frame by the Board)."""
+        if self.hit_timer > 0:
+            self.hit_timer = self.hit_timer - 1
+
+    def draw_hit_effect(self, surface):
+        """Claw slashes and sparks where the monster is hitting the barrier: half way between the barrier and the
+        monster, pointing along the line between them, so it looks right whichever way the monster is facing."""
+        if self.hit_timer <= 0:
             return
-        progress = 1 - self.attack_timer / BARRIER_ATTACK_FRAMES        # 0 at the start of the lash, 1 at the end
-        start = (self.x, self.y - 6)
-        dx = self.target_point[0] - start[0]
-        dy = self.target_point[1] - start[1]
+        dx = self.hit_from[0] - self.x
+        dy = self.hit_from[1] - self.y
         length = max(1.0, math.sqrt(dx * dx + dy * dy))
-        side_x = -dy / length               # a direction at right angles to the lash (for the zig-zag)
-        side_y = dx / length
-        reach = min(1.0, progress * 3)      # the wire shoots out in the first third, then stays
-        for line in range(3):
-            points = [start]
-            pieces = 6
-            for piece in range(1, pieces + 1):
-                along = piece / pieces * reach
-                wobble = math.sin(piece * 2.3 + line * 2 + progress * 12) * 9 * (1 - progress) * (1 if piece < pieces else 0)
-                points.append((start[0] + dx * along + side_x * wobble, start[1] + dy * along + side_y * wobble))
-            pygame.draw.lines(surface, (25, 20, 30), False, points, 5)
-            pygame.draw.lines(surface, (190, 190, 200), False, points, 2)
-        end = (start[0] + dx * reach, start[1] + dy * reach)
-        for spark in range(4):
-            angle = spark * 1.57 + progress * 6
-            pygame.draw.line(surface, YELLOW, end, (end[0] + math.cos(angle) * 9, end[1] + math.sin(angle) * 9), 2)
+        ux = dx / length
+        uy = dy / length
+        side_x = -uy
+        side_y = ux
+        age = BARRIER_HIT_FRAMES - self.hit_timer              # 0 just after the hit
+        contact = (self.x + ux * 20, self.y - 8 + uy * 20)
+        # three claw slashes across the line, each a little apart, growing then fading
+        for slash in range(-1, 2):
+            centre = (contact[0] + side_x * slash * 9, contact[1] + side_y * slash * 9)
+            size = 10 + age
+            start_point = (centre[0] - ux * 2 + side_x * 0, centre[1] - uy * 2)
+            end_point = (centre[0] + ux * size * 0.6 + side_x * size * 0.9, centre[1] + uy * size * 0.6 + side_y * size * 0.9)
+            pygame.draw.line(surface, (25, 20, 30), start_point, end_point, 5)
+            pygame.draw.line(surface, WHITE, start_point, end_point, 2)
+        # sparks flying out from the contact point
+        for spark in range(5):
+            angle = (spark * 1.26 + self.hits_taken * 0.9)
+            spread = age * 2.4
+            end = (contact[0] + math.cos(angle) * (4 + spread), contact[1] + math.sin(angle) * (4 + spread))
+            pygame.draw.line(surface, YELLOW, contact, end, 2)
 
     def draw(self, surface):
         shake_x = 0
         shake_y = 0
-        if self.attack_timer > 0:
-            shake_x = (self.attack_timer % 3) - 1               # a little rattle while it lashes out
-            shake_y = ((self.attack_timer + 1) % 3) - 1
+        if self.hit_timer > 0:
+            shake_x = (self.hit_timer % 3) - 1                  # it rattles while it is being hit
+            shake_y = ((self.hit_timer + 1) % 3) - 1
         surface.blit(self.picture, self.picture.get_rect(center=(self.x + shake_x, self.y + shake_y)))
-        self.draw_lash(surface)
+        self.draw_hit_effect(surface)
         if self.health < BARRIER_HEALTH:
             pygame.draw.rect(surface, BLACK, (self.x - 26, self.y - 46, 52, 8))
             width = int(50 * self.health / BARRIER_HEALTH)
@@ -2997,7 +2988,13 @@ class Game:
         self.tower_pictures["Spikes"] = {"picture": pixelate(load_image(os.path.join(PARTS_DIR, "spikes.png")))}
         barrier_pictures = []
         for i in range(4):
-            barrier_pictures.append(pixelate(load_image(os.path.join(PARTS_DIR, "barrier_" + str(i) + ".png"))))
+            picture = pixelate(load_image(os.path.join(PARTS_DIR, "barrier_" + str(i) + ".png")))
+            if i == 0:
+                # Change 183: the flat barrier (used on up/down paths) is wider, so its poles stand on the grass at
+                # both sides of the path (like the upright one does on sideways paths) instead of inside the path
+                picture = pygame.transform.scale(picture, (round(picture.get_width() * BARRIER_FLAT_SCALE),
+                                                           round(picture.get_height() * BARRIER_FLAT_SCALE)))
+            barrier_pictures.append(picture)
         self.tower_pictures["Barrier"] = {"pictures": barrier_pictures}
         # The Crystal Mine is pixel art made from letters in settings.py (change 150) - no picture file needed
         self.tower_pictures["Mine"] = {"picture": make_art(MINE_ART, 4)}

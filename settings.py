@@ -613,12 +613,10 @@ SPIKE_USES = 10                 # spikes disappear after 10 monsters
 # each of them uses up 1 of its uses).
 SPIKE_TOUCH_DISTANCE = 26       # a monster this close to a spike's middle is standing on it
 BARRIER_HEALTH = 300
-# The barrier fights back (change 180): a ground monster within BARRIER_REACH pixels of it (on ANY side) is lashed
-# by the barbed wire. Flyers fly over the barrier and are never hit.
-BARRIER_REACH = 62
-BARRIER_DAMAGE = 10
-BARRIER_ATTACK_DELAY = 30       # frames between lashes
-BARRIER_ATTACK_FRAMES = 14      # how long one lash animation lasts
+# Change 183: the barrier doesn't hurt monsters (change 180 was undone). When monsters attack it, it rattles and
+# shows claw slashes and sparks (from whichever side they hit it) for this many frames.
+BARRIER_HIT_FRAMES = 12
+BARRIER_FLAT_SCALE = 1.3        # the flat barrier picture (up/down paths) is drawn this much bigger so its poles reach the grass
 # (each monster's own health is in MONSTER_TYPES in settings.py)
 
 # The colours of the ground towers can be built on, for each map. These are the most common colours of each
