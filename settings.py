@@ -8,6 +8,23 @@ WIDTH = 1280
 HEIGHT = 720
 FPS = 60
 TITLE = "Monster Mayhem TD"
+# True = the game fills the whole screen (stretched sharply by pygame, all positions stay 1280 x 720)
+# False = a normal 1280 x 720 window (useful while testing)
+FULLSCREEN = True
+
+# Loading screen timings (in frames, 60 frames = 1 second)
+LOADING_FRAMES = 225    # how long the bar takes to fill (3.75 seconds)
+SLIDE_FRAMES = 48       # how long the logo takes to slide in, and to slide out
+TEXT_FADE_FRAMES = 20   # fade step 1: the loading text and bar fade out to plain black
+FADE_FRAMES = 63        # fade step 2 finishes here: the black fades away to show the title screen
+# Total = LOADING_FRAMES + FADE_FRAMES = 225 + 63 = 288 frames = 4.8 seconds
+
+# Changing screen (e.g. clicking Battle): the old screen slowly fades into the new one instead of jumping
+SCREEN_FADE_FRAMES = 30     # how long the fade takes (30 frames = half a second)
+
+# "Night falls" transition after clicking PLAY on the title screen
+NIGHT_FRAMES = 80       # step 1: the day scene slowly turns into the blood moon night (about 1.3 seconds)
+MENU_APPEAR_FRAMES = 30 # step 2: the main menu title and buttons appear out of the dark (0.5 seconds)
 
 # Colours (R, G, B)
 WHITE = (255, 255, 255)
@@ -24,14 +41,605 @@ BLUE = (60, 120, 220)
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ASSETS_DIR = os.path.join(BASE_DIR, "assets")
 MAPS_DIR = os.path.join(ASSETS_DIR, "Maps")
-MONSTERS_DIR = os.path.join(ASSETS_DIR, "Monsters")
+UI_DIR = os.path.join(ASSETS_DIR, "UI")         # pixel-art pieces for the menus (buttons, frames, headings)
+FRONTS_DIR = os.path.join(MAPS_DIR, "Fronts")   # see-through pictures of things that stand in front (e.g. a palm tree)
+EFFECTS_DIR = os.path.join(MAPS_DIR, "Effects") # pictures of where the water is, for the flowing water
+MONSTERS_DIR = os.path.join(ASSETS_DIR, "Monsters")   # each monster has its own folder in here (e.g. Monsters/Grunt)
 TURRETS_DIR = os.path.join(ASSETS_DIR, "Turrets")
 CRYSTAL_IMAGE = os.path.join(ASSETS_DIR, "Crystal Image.png")
 
+# HUD (the information along the top of the game screen - no black bar, so the map isn't covered)
+HEALTH_BAR = (60, 10, 220, 30)      # x, y, width, height of the health bar
+HEALTH_RED = (220, 40, 40)          # the filled part of the health bar
+HEALTH_EMPTY = (60, 15, 15)         # the empty part (shows when health goes down)
+TEXT_OUTLINE = 2                    # how thick the black outline around HUD writing is, so it's readable on any map
+
+# Shown under the difficulty buttons on the map select screen
+DIFFICULTY_DESCRIPTIONS = {"Easy": "Perfect for new players",
+                           "Medium": "A fair fight",
+                           "Hard": "Only for monster experts!"}
+
 # Gameplay values
 START_HEALTH = 100
+# A monster that gets through the exit portal takes its remaining health off the player, divided by this
+# (rounded up): a full-health Grunt (200) takes 10, a hurt one less, a full-health Boss (2000) takes all 100
+EXIT_DAMAGE_DIVIDER = 20
+# multiplier: how many more monsters in each wave. crystals: what you start with.
+# ai_think_gap / ai_choices: how well the AI rival plays ("vs AI" mode) - how many frames between its decisions,
+# and how many of its best ideas it picks from at random (1 = always the best one)
 DIFFICULTIES = {
-    "Easy":   {"multiplier": 1, "crystals": 300},
-    "Medium": {"multiplier": 2, "crystals": 250},
-    "Hard":   {"multiplier": 3, "crystals": 200},
+    "Easy":   {"multiplier": 1, "crystals": 300, "ai_think_gap": 180, "ai_choices": 6},
+    "Medium": {"multiplier": 2, "crystals": 250, "ai_think_gap": 90, "ai_choices": 3},
+    "Hard":   {"multiplier": 3, "crystals": 200, "ai_think_gap": 30, "ai_choices": 1},
 }
+# ----- "vs AI" mode: an AI rival defends its own copy of the map against the same waves -----
+GAME_MODES = ["Solo", "vs AI"]  # chosen on the map screen (only offered by the version of the game with towers)
+AI_TOWERS = ["Standard", "Splash", "Slowing", "Poison", "Sniper", "Support"]     # what the AI builds
+AI_SPOT_GAP = 40                # the AI looks for building spots every 40 pixels across the map
+AI_SPLASH_BONUS = 1.5           # Splash hits groups, so the AI counts its damage as 1.5x
+AI_SLOWING_VALUE = 15           # the AI counts a Slowing tower's slow as worth 15 damage a second (ground only)
+AI_POISON_EXTRA = 12            # poison damage after each Poison hit (3 seconds of 1 damage every 15 frames)
+AI_SUPPORT_SHARE = 0.33         # a Support tower makes towers near it fire 1/0.75 = 1.33x as fast (+0.33)
+RIVAL_VIEW = (8, 56, 320, 180)  # where the small live view of the AI's side goes (x, y, width, height)
+# Sending monsters ("vs AI"): spend crystals to send an extra monster to the other side straight away.
+# Every monster you send also adds "income" - extra crystals for you at the end of every wave from then on -
+# so sending is an attack AND an investment. A type can only be sent once it has appeared in the waves.
+SEND_TYPES = {
+    "Grunt": {"cost": 30, "income": 2},
+    "Runner": {"cost": 35, "income": 2},
+    "Tank": {"cost": 150, "income": 10},
+    "Flyer": {"cost": 80, "income": 5},
+    "Splitter": {"cost": 110, "income": 7},
+}
+SEND_ORDER = ["Grunt", "Runner", "Tank", "Flyer", "Splitter"]      # the order of the cards on the Send tab
+AI_SEND_RESERVE = 100           # the AI only sends if it still has this many crystals left for its defence...
+AI_SEND_RESERVE_GROWTH = 10     # ...plus this many for each wave number (it needs more later on)
+AI_INCOME_WEIGHT = 1.5          # how much the AI values +1 income compared with hurting the player
+# Bubbles on the toxic ponds - they grow, float up, pop, then start again
+# Places on each map's pond (screen x, y). The number is the map: 0 = Map 1, 1 = Map 2
+# (change 103: the Dusty Dunes and Frozen Falls spots moved down with their maps, like Night Meadow in change 100)
+POND_SPOTS = {
+    0: [(850, 274), (872, 254), (870, 231), (900, 239), (935, 242), (965, 237),       # Night Meadow
+        (905, 270), (885, 294), (920, 297), (955, 300), (990, 261)],
+    1: [(1060, 621), (1085, 603), (1110, 590), (1100, 630), (1130, 617), (1160, 603),  # Dusty Dunes
+        (1150, 648), (1185, 635), (1215, 612), (1195, 594), (1262, 611)],
+    # Frozen Falls: only spots where the WHOLE bubble + ripple fits on the river (not snow, rocks or bridges)
+    2: [(236, 616), (280, 650), (332, 599), (408, 532), (644, 422), (704, 395),
+        (808, 375), (868, 358), (932, 328), (1020, 298), (1088, 298)],
+}
+
+# Flowing water: ripples slide along the water so it looks like it's moving
+# For each map: (picture of where the water is, speed x, speed y, which way the ripples point)
+FLOWING_WATER = {
+    0: [("Map 1 pond.png", 0.35, 0.1, "across")],          # Night Meadow: the pond drifts slowly (still water)
+    1: [("Map 2 pond.png", -0.35, 0.1, "across")],         # Dusty Dunes: the oasis drifts slowly the other way
+    2: [("Map 3 river.png", -0.7, 0.35, "down-left"),     # Frozen Falls: the river flows down to the bottom-left
+        ("Map 3 waterfall.png", 0, 1.5, "down")],         # and the waterfall falls straight down, faster
+}
+# Monster paths: the waypoints (screen x, y) each monster walks between, in order, for each map.
+# The first point is the entrance portal and the last point is the exit portal.
+MAP_PATHS = {
+    # Night Meadow: left portal -> bottom straight -> up onto the bottom-right loop, all the way round (up first)
+    # -> up -> top straight -> down onto the top-left loop, all the way round (down first) -> down to the bottom portal
+    # (change 100: the map now has more room at the top, so every y here moved down:
+    #  new y = (old y + 111.2) x 720 / 831.2 - the top straight went from y 62 to y 150, so a Boss fits above it)
+    0: [
+        (20, 583), (240, 583), (950, 583), (990, 576), (1012, 560), (1022, 534),
+        (1022, 499), (1020, 460), (1016, 444), (1006, 429), (988, 416), (966, 406),
+        (940, 399), (912, 398), (884, 399), (858, 406), (836, 416), (818, 429),
+        (808, 444), (804, 460), (808, 477), (818, 491), (836, 504), (858, 514),
+        (884, 521), (912, 522), (940, 521),
+        # leave the loop at the bottom and sweep round to the right, up into the column
+        # (the column's stones go from x 1060 to 1116, so its middle is x 1088)
+        (966, 517), (995, 514), (1025, 508), (1050, 495), (1070, 477), (1084, 456),
+        (1088, 434), (1088, 218), (1074, 183),
+        (1040, 159), (990, 150), (380, 150),
+        # a wide, round corner from the top straight down onto the top-left loop
+        (350, 153), (322, 164), (304, 179), (295, 199), (293, 218),
+        (298, 248), (302, 274), (306, 290), (317, 306), (334, 320), (357, 330),
+        (384, 336), (412, 339), (440, 336), (467, 330), (490, 320), (507, 306),
+        (518, 290), (522, 274), (518, 257), (507, 242), (490, 228), (467, 218),
+        (440, 212), (412, 209), (384, 211),
+        # leave the loop at the top and sweep round to the left (staying high), down into the column
+        # (the column's stones go from x 210 to 266, so its middle is x 238)
+        (355, 213), (322, 219), (292, 231), (268, 246), (254, 263), (245, 283), (240, 304), (238, 323),
+        (238, 583), (238, 692),
+    ],
+    # Dusty Dunes: left portal -> top-right square -> down the middle (2 crossings) -> left square -> right -> right loop -> down to the bottom portal
+    # (change 103: more room at the top, like Night Meadow: new y = (old y + 82.3) x 720 / 802.3 - highest point 85 -> 150)
+    1: [
+        (27, 258), (40, 282), (430, 282), (600, 282), (632, 267), (636, 235),
+        (636, 173), (620, 153), (590, 150), (470, 150), (440, 159), (435, 182),
+        (435, 282), (435, 379), (435, 478), (425, 503), (400, 518), (250, 518),
+        (232, 505), (230, 469), (230, 401), (245, 381), (270, 377), (435, 379),
+        (760, 379), (800, 366), (815, 343), (815, 262), (828, 240), (850, 235),
+        (950, 235), (965, 249), (968, 271), (968, 419), (955, 444), (930, 469),
+        (620, 469), (600, 478), (593, 496), (594, 693),
+    ],
+    # Frozen Falls: top portal -> outer spiral (left bridge) -> back along the inside (middle bridge) -> S-bend (right bridge) -> right portal
+    # (points every 25 pixels, measured from the map so they sit in the MIDDLE of the stones, even on the curves)
+    # (change 103: more room at the top, like Night Meadow: new y = (old y + 139.2) x 720 / 859.2 - highest point 40 -> 150)
+    2: [
+        (1008, 150), (1008, 171), (1009, 192), (1008, 213), (998, 232), (980, 247),
+        (958, 257), (934, 261), (909, 262), (884, 262), (860, 257), (836, 250),
+        (812, 245), (787, 240), (765, 231), (741, 224), (717, 218), (693, 214),
+        (668, 211), (643, 209), (618, 207), (593, 207), (568, 208), (543, 209),
+        (518, 211), (494, 216), (470, 221), (447, 229), (423, 236), (400, 245),
+        (378, 254), (357, 265), (337, 278), (320, 293), (305, 310), (292, 328),
+        (281, 347), (273, 367), (268, 387), (267, 408), (268, 429), (272, 450),
+        (280, 470), (290, 489), (302, 507), (318, 524), (336, 538), (354, 552),
+        (371, 567), (388, 583), (405, 599), (424, 612), (445, 623), (468, 631),
+        (492, 639), (515, 645), (540, 650), (564, 654), (589, 656), (614, 657),
+        (639, 658), (664, 658), (689, 658), (714, 657), (739, 657), (764, 655),
+        (789, 652), (813, 648), (838, 644), (861, 637), (884, 629), (907, 619),
+        (928, 609), (947, 595), (959, 577), (961, 556), (948, 538), (926, 529),
+        (901, 528), (877, 533), (854, 542), (832, 552), (810, 562), (787, 570),
+        (763, 578), (739, 582), (714, 584), (689, 587), (664, 588), (639, 587),
+        (615, 584), (590, 580), (567, 572), (545, 562), (522, 553), (500, 543),
+        (480, 531), (463, 516), (447, 500), (431, 484), (415, 468), (408, 448),
+        (406, 427), (403, 406), (406, 385), (416, 366), (430, 349), (447, 334),
+        (467, 320), (488, 309), (510, 300), (534, 293), (559, 289), (583, 286),
+        (608, 286), (633, 287), (657, 293), (674, 308), (676, 328), (663, 345),
+        (641, 355), (617, 361), (594, 367), (572, 377), (555, 392), (548, 412),
+        (554, 432), (568, 448), (586, 464), (605, 478), (624, 490), (646, 501),
+        (670, 506), (695, 505), (719, 500), (741, 491), (763, 480), (782, 468),
+        (802, 454), (824, 444), (848, 439), (872, 437), (897, 436), (922, 435),
+        (947, 435), (972, 436), (997, 436), (1022, 436), (1047, 436), (1072, 436),
+        (1097, 436), (1122, 435), (1147, 435), (1172, 434), (1197, 432), (1221, 426),
+        (1244, 418),
+    ],
+}
+PATH_SMOOTHING = 3             # how many times the corners of each path are rounded off (0 = sharp corners)
+# Used if a map has no path in MAP_PATHS (so the game doesn't crash): straight across the middle
+DEFAULT_PATH = [(0, 360), (1280, 360)]
+
+# ----- Testing tools -----
+# Off in the real game (main.py). dev_mode.py turns them on: the spawn-a-monster buttons and the test keys
+# (C = +500 crystals, N = next wave, H = full health)
+TEST_BUTTONS = False
+# The spawn buttons go in a row along the bottom left: one for each monster in MONSTER_TYPES
+SPAWN_BUTTON_X = 14             # where the first button starts
+SPAWN_BUTTON_Y = 668            # top of the row
+SPAWN_BUTTON_WIDTH = 104        # wide enough for the longest name ("Splitter")
+SPAWN_BUTTON_HEIGHT = 40
+SPAWN_BUTTON_GAP = 8            # space between the buttons
+SPAWN_BUTTON_COLOUR = (120, 70, 160)    # purple (the Boss button is red so it stands out)
+GAME_SPEEDS = [1, 2, 4]         # clicking the speed button goes 1x -> 2x -> 4x -> back to 1x
+# Monster pictures (see-through PNGs, facing RIGHT) and how tall they are drawn on the map.
+# Sizes are compared with a person: the path is about 44 pixels (about 1 metre) wide,
+# so someone the size of an average human (about 1.75 metres) is about 76 pixels tall.
+GRUNT_HEIGHT = 79               # pixels tall: the Grunt itself is 76 (an average human), plus a little space above its
+                                # head in each walking frame so it isn't cut off when it bobs up (width keeps its shape)
+MONSTER_FEET_OFFSET = 14        # the feet are drawn this many pixels below the path's centre line, so it stands ON the path
+# Walking animations: each picture ("sprite sheet") has all the frames side by side, facing RIGHT.
+# "side" = walking left or right (left is a mirror copy), "up" = seen from behind, "down" = seen from the front.
+# If the up/down pictures don't exist yet, the side walk is used instead.
+MONSTER_WALK_FRAMES = 16        # how many frames are in one full walk cycle (two steps)
+
+# Every type of monster. Each one has its own folder in assets/Monsters with the same name (e.g. Monsters/Tank),
+# and its pictures are named after it in small letters: tank_side.png (still picture), tank_walk_side.png,
+# tank_walk_up.png and tank_walk_down.png. To add a new monster, add its folder and one line here.
+#   size:   how tall it is drawn compared with the Grunt (1.6 = 1.6 times as tall)
+#   stride: one full walk cycle moves it this many times its own height. It matches how far the legs swing,
+#           so the foot on the ground stays still on the path instead of sliding (like a real walk)
+#   speed:  pixels it moves each frame
+#   health: how much damage it takes to defeat it (only tower_tester.py uses this for now)
+#   fly_height: how many pixels above the path it flies (0 = walks on the path). A flying monster's
+#               "walk" pictures are its flying animation (wings flapping), and one flap covers "stride"
+#   slams:  True if it stops every so often to slam the ground (see SLAM_ settings below)
+#   cost:   how much it is worth in crystals - the player gets REWARD_RATE of this when they defeat it
+MONSTER_TYPES = {
+    "Grunt": {"size": 1, "stride": 0.540, "speed": 2, "health": 200, "fly_height": 0, "slams": False, "cost": 10},
+    "Tank": {"size": 1.6, "stride": 0.347, "speed": 1, "health": 1000, "fly_height": 0, "slams": False, "cost": 60},
+    "Flyer": {"size": 1.1, "stride": 0.6, "speed": 3, "health": 400, "fly_height": 30, "slams": False, "cost": 25},
+    "Splitter": {"size": 1.2, "stride": 0.299, "speed": 1.5, "health": 600, "fly_height": 0, "slams": False,
+                 "cost": 40},
+    "Runner": {"size": 0.85, "stride": 0.816, "speed": 4, "health": 90, "fly_height": 0, "slams": False, "cost": 12},
+    "Boss": {"size": 2, "stride": 0.193, "speed": 1, "health": 2000, "fly_height": 0, "slams": True, "cost": 400},
+}
+# Grunt = the standard monster. Tank = very high health, slow. Flyer = flies, faster.
+# Splitter = splits into Splitlings when beaten. Runner = very low health, extremely fast (gallops).
+# Boss = about 2x a human, slams the ground.
+REWARD_RATE = 0.5               # defeating a monster gives the player half its cost in crystals
+SPLITLING_REWARD = 3            # crystals for defeating a Splitling (it isn't in MONSTER_TYPES)
+
+# The Boss's ground slam: every so often it stops, lifts a leg and stamps it down. A shockwave spreads out
+# from its foot, and the towers it reaches are stunned - they fire at half the rate they did before for a while
+# (half of 1x normally, or half of the boosted rate if a Support tower is boosting them)
+# Its slam pictures are boss_slam_side.png, boss_slam_up.png and boss_slam_down.png (the leg lifting up)
+SLAM_FRAMES = 8                 # frames in each slam picture
+SLAM_EVERY = 420                # frames of walking between slams (7 seconds)
+SLAM_WIND_UP = 36               # frames it spends lifting its leg, standing still
+SLAM_RECOVER = 30               # frames it stays still after stamping, before walking on
+SLAM_SQUASH_FRAMES = 6          # frames it is squashed down a little as it lands (so the stamp looks heavy)
+SLAM_RADIUS = 110               # pixels: how far the shockwave reaches from its foot
+SHOCKWAVE_FRAMES = 30           # frames the shockwave ring takes to spread out (0.5 seconds)
+SHOCKWAVE_COLOUR = (190, 110, 255)      # purple, like the flames on the Boss's claws
+SLAM_STUN_TIME = 240            # frames a tower stays stunned (4 seconds)
+SLAM_STUN_RATE = 0.5            # a stunned tower fires at this times the rate it did before
+MONSTER_SHADOW_COLOUR = (0, 0, 0, 90)   # the see-through shadow under a flying monster
+# When a Splitter is defeated it splits into smaller, weaker "Splitlings" (its own pictures, drawn smaller),
+# so the player suddenly has more monsters to deal with
+SPLIT_INTO = 3                  # how many Splitlings come out
+SPLITLING_SIZE = 0.6            # how tall each one is, compared with the Grunt
+SPLITLING_SPEED = 2.5           # quicker than the Splitter...
+SPLITLING_HEALTH = 80           # ...but much weaker
+SPLITLING_GAP = 45              # pixels between the Splitlings along the path (about half a body), so they don't overlap
+
+# ----- Waves -----
+# Each line is one wave: how many of each monster come out of the entrance portal (on Easy), and the special
+# name shown when it starts (if it has one). On Medium there are 2x as many and on Hard 3x (the "multiplier"
+# in DIFFICULTIES) - except the Boss, which is always just 1. Each type is spread out evenly through the wave.
+WAVE_MONSTER_ORDER = ["Grunt", "Runner", "Tank", "Flyer", "Splitter", "Boss"]     # the order of the numbers below
+WAVES = [
+    # Grunt Runner Tank Flyer Splitter Boss   special name (shown when the wave starts)
+    ( 5,  0,  0,  0,  0, 0, ""),    # wave 1
+    ( 7,  0,  0,  0,  0, 0, ""),    # wave 2
+    ( 9,  0,  0,  0,  0, 0, ""),    # wave 3
+    (11,  2,  0,  0,  0, 0, "Runners appear"),    # wave 4
+    (13,  3,  0,  0,  0, 0, ""),    # wave 5
+    (15,  4,  0,  0,  0, 0, ""),    # wave 6
+    (17,  5,  0,  0,  0, 0, ""),    # wave 7
+    (19,  6,  1,  0,  0, 0, "Tanks appear"),    # wave 8
+    (21,  7,  1,  0,  0, 0, ""),    # wave 9
+    (23, 15,  2,  0,  0, 0, "Runner rush"),    # wave 10
+    (23,  9,  2,  0,  0, 0, ""),    # wave 11
+    (24, 10,  3,  2,  0, 0, "Flyers appear"),    # wave 12
+    (24, 11,  3,  2,  0, 0, ""),    # wave 13
+    (25, 12,  4,  3,  0, 0, ""),    # wave 14
+    (25, 13,  4,  3,  0, 0, ""),    # wave 15
+    (26, 14,  5,  4,  1, 0, "Splitters appear"),    # wave 16
+    (26, 15,  5,  4,  1, 0, ""),    # wave 17
+    (27, 16,  6,  5,  2, 0, ""),    # wave 18
+    (27, 17,  6,  5,  2, 0, ""),    # wave 19
+    (10, 18, 20,  6,  3, 0, "Tank wall"),    # wave 20
+    (28, 19,  7,  6,  3, 0, ""),    # wave 21
+    (29, 20,  8,  7,  4, 0, ""),    # wave 22
+    (29, 21,  8,  7,  4, 0, ""),    # wave 23
+    (30, 22,  9,  8,  5, 0, ""),    # wave 24
+    (15, 10,  6,  6,  3, 1, "Mini-boss"),    # wave 25
+    (31, 24, 10,  9,  6, 0, ""),    # wave 26
+    (31, 25, 10,  9,  6, 0, ""),    # wave 27
+    (32, 26, 11, 10,  7, 0, ""),    # wave 28
+    (32, 27, 11, 10,  7, 0, ""),    # wave 29
+    (33, 28, 12, 30,  8, 0, "Flyer swarm"),    # wave 30
+    (33, 29, 12, 11,  8, 0, ""),    # wave 31
+    (32, 30, 13, 12,  9, 0, ""),    # wave 32
+    (32, 30, 13, 12,  9, 0, ""),    # wave 33
+    (31, 30, 14, 13, 10, 0, ""),    # wave 34
+    (31, 30, 14, 13, 25, 0, "Splitter swarm"),    # wave 35
+    (30, 30, 15, 14, 11, 0, ""),    # wave 36
+    (30, 30, 15, 14, 11, 0, ""),    # wave 37
+    (29, 30, 16, 15, 12, 0, ""),    # wave 38
+    (29, 30, 16, 15, 12, 0, ""),    # wave 39
+    (20, 15, 12, 12, 10, 1, "Mini-boss"),    # wave 40
+    (28, 30, 17, 16, 13, 0, ""),    # wave 41
+    (27, 30, 18, 17, 14, 0, ""),    # wave 42
+    (27, 30, 18, 17, 14, 0, ""),    # wave 43
+    (26, 30, 19, 18, 15, 0, ""),    # wave 44
+    (40, 30, 25, 25, 20, 0, "Everything rush"),    # wave 45
+    (25, 30, 20, 19, 16, 0, ""),    # wave 46
+    (25, 30, 20, 19, 16, 0, ""),    # wave 47
+    (24, 30, 21, 20, 17, 0, ""),    # wave 48
+    (24, 30, 21, 20, 17, 0, ""),    # wave 49
+    (20, 20, 15, 15, 15, 1, "Final boss"),    # wave 50
+]
+# Income: when a wave is over, every side gets crystals to spend on more defences (the bigger waves later on
+# pay more, so you can keep up with them)
+WAVE_INCOME_BASE = 100          # crystals paid when a wave is over...
+WAVE_INCOME_GROWTH = 10         # ...plus this much for each wave number (wave 1 pays 110, wave 20 pays 300)
+INCOME_MESSAGE_FRAMES = 150     # how long "Wave 3 complete! +130 crystals" shows (2.5 seconds)
+SPAWN_GAP = 40                  # frames between monsters coming out (on Easy) - divided by the multiplier,
+                                # so a Hard wave (3x the monsters) comes out 3x as fast and takes the same time
+WAVE_BANNER_FRAMES = 150        # how long "Wave 4 - Runners appear!" shows in the middle of the screen (2.5 s)
+WAVE_BUTTON = (1050, 660, 150, 46)      # x, y, width, height of the "Start Wave" button (left of the speed button)
+# When a monster turns (e.g. from walking right to walking up), the old view fades out over the new one
+# for this many frames (12 frames = 0.2 seconds), so it doesn't suddenly swap pictures
+TURN_BLEND_FRAMES = 12
+
+# Portals: where each one is on the screen (measured from the green ring round each hole),
+# so the glow and sparks are drawn exactly on top of it
+# (centre x, centre y, width, height, "out" = monsters come out / "in" = monsters go in)
+# (change 103: Dusty Dunes and Frozen Falls portals moved down with their maps - heights squashed the same amount)
+PORTALS = {
+    0: [(24, 536, 48, 66, "out"), (239, 689, 84, 29, "in")],        # Night Meadow: left -> bottom
+    1: [(25, 243, 45, 76, "out"), (593, 688, 88, 31, "in")],        # Dusty Dunes: left -> bottom
+    2: [(1002, 148, 59, 62, "out"), (1244, 397, 67, 74, "in")],      # Frozen Falls: top -> right
+}
+PORTAL_SPARKS = 12              # sparks swirling round each portal
+PORTAL_GLOW_COLOUR = (90, 255, 90)
+PORTAL_SPARK_COLOURS = [(210, 255, 170), (140, 245, 100), (70, 200, 60)]   # bright -> dark
+
+RIPPLE_TILE_SIZE = 96       # size of the square ripple pattern that is repeated across the water
+RIPPLE_COUNT = 14           # how many ripples are in one square
+RIPPLE_COLOUR = (190, 255, 140, 170)   # light toxic green, a bit see-through
+NUMBER_OF_BUBBLES = 3
+BUBBLE_GROW_FRAMES = 45     # growing on the surface: small -> medium -> big
+BUBBLE_RISE_FRAMES = 40     # floating up into the air
+BUBBLE_POP_FRAMES = 12      # popping
+BUBBLE_RISE_HEIGHT = 18     # how many pixels it floats up
+BUBBLE_PIXEL = 3            # size of one "art pixel", so the bubbles look pixelated
+
+# Pixel-art pictures for the bubble: each letter is one art pixel, "." = see-through
+BUBBLE_PICTURES = {
+    "small":  [".#.",
+               "#L#",
+               ".#."],
+    "medium": [".##.",
+               "#Wl#",
+               "#lk#",
+               ".##."],
+    "big":    [".###.",
+               "#WLl#",
+               "#Lll#",
+               "#llk#",
+               ".###."],
+    "ripple": [".rrrrr.",
+               "r.....r",
+               ".rrrrr."],
+    "pop_1":  [".ooo.",
+               "o...o",
+               "o...o",
+               "o...o",
+               ".ooo."],
+    "pop_2":  ["o.....o",
+               ".......",
+               "...o...",
+               ".o...o.",
+               "...o...",
+               ".......",
+               "o.....o"],
+}
+BUBBLE_COLOURS = {"#": (26, 66, 20), "l": (120, 212, 62), "k": (78, 160, 44), "L": (176, 242, 110),
+                  "W": (236, 255, 210), "r": (36, 100, 26), "o": (190, 255, 140)}
+
+# ----- Towers (the defences) -----
+METRE = 15                      # 1 metre = 15 pixels on the screen
+BASE_RADIUS = 24                # size of a tower's round base (used when placing it)
+PATH_RADIUS = 16                # size of spikes / barriers (used when placing them)
+MENU_WIDTH = 180                # width of the side menu
+HUD_HEIGHT = 50                 # height of the HUD row at the top (nothing can be placed under it)
+RANGE_GREY = (170, 170, 170)    # colour of the range circle
+PARTS_DIR = os.path.join(TURRETS_DIR, "Parts")
+
+TURN_SPEED = 6                  # degrees a gun can turn each frame while aiming
+IDLE_TURN_SPEED = 0.6           # degrees each frame while scanning (no monster in range)
+AIM_TOLERANCE = 10              # only fire when the gun is within 10 degrees of the target
+FLASH_TIME = 6                  # frames the firing picture and bullet line stay on screen
+RECOIL = 3                      # pixels a gun kicks back when it fires
+
+# Every defence. Range is in metres, fire_delay is frames between shots (60 frames = 1 second).
+# The numbers are a first guess - they will be balanced later. (Change 125: every range was made 1.5x bigger.)
+TOWER_TYPES = {
+    "Standard": {"cost": 50, "range": 10, "damage": 10, "fire_delay": 30, "targets": "Ground",
+                 "placed_on": "ground", "shot_colour": (255, 170, 40),
+                 "description": "Basic single-target tower. Cheap, so it's a good first defence."},
+    "Splash": {"cost": 125, "range": 8, "damage": 15, "fire_delay": 60, "targets": "Ground & Air",
+               "placed_on": "ground", "shot_colour": (255, 110, 30),
+               "description": "Explodes on impact, damaging groups of monsters at once."},
+    "Slowing": {"cost": 75, "range": 7.5, "damage": 3, "fire_delay": 45, "targets": "Ground",
+                "placed_on": "ground", "shot_colour": (120, 210, 255),
+                "description": "Low damage, but freezes ground monsters so they move at half speed."},
+    "Poison": {"cost": 100, "range": 9, "damage": 2, "fire_delay": 60, "targets": "Ground & Air",
+               "placed_on": "ground", "shot_colour": (120, 230, 60),
+               "description": "Poisons monsters so they keep losing health. Great against tanky ones."},
+    "Sniper": {"cost": 200, "range": 15, "damage": 40, "fire_delay": 60, "targets": "Ground & Air",
+               "placed_on": "ground", "shot_colour": YELLOW,
+               "description": "Powerful long-range shots that can hit from across the map."},
+    "Support": {"cost": 150, "range": 7.5, "damage": 0, "fire_delay": 0, "targets": "Towers",
+                "placed_on": "ground", "shot_colour": YELLOW,
+                "description": "Doesn't attack. Towers in its range fire 25% faster and reach 10% further."},
+    "Spikes": {"cost": 30, "range": 0, "damage": 15, "fire_delay": 0, "targets": "Ground",
+               "placed_on": "path", "shot_colour": WHITE,
+               "description": "Placed on the path. Hurts monsters that walk over it, gone after 10."},
+    "Barrier": {"cost": 60, "range": 0, "damage": 0, "fire_delay": 0, "targets": "Ground",
+                "placed_on": "path", "shot_colour": WHITE,
+                "description": "Placed on the path. Blocks monsters until they break through it."},
+}
+MENU_ORDER = ["Standard", "Splash", "Slowing", "Poison", "Sniper", "Support", "Spikes", "Barrier"]
+
+# Upgrades: every tower has 2, bought (once each) from the box that opens when you click the tower.
+#   effect: what it improves - "range" (reach), "speed" (fires faster), "damage", "splash" (explosion size),
+#           "effect" (how long the slow or poison lasts), "boost" (how much a Support tower speeds others up)
+#   amount: how much: 1.25 = 25% more (for "boost" it is how many times faster boosted towers fire)
+TOWER_UPGRADES = {
+    "Standard": [{"name": "Long Barrel", "cost": 60, "effect": "range", "amount": 1.25,
+                  "description": "Shoots 25% further"},
+                 {"name": "Rapid Fire", "cost": 90, "effect": "speed", "amount": 1.4,
+                  "description": "Fires 40% faster"}],
+    "Splash": [{"name": "Bigger Blast", "cost": 100, "effect": "splash", "amount": 1.6,
+                "description": "Explosions are 60% bigger"},
+               {"name": "Heavy Shells", "cost": 150, "effect": "damage", "amount": 1.6,
+                "description": "Explosions do 60% more damage"}],
+    "Slowing": [{"name": "Deep Freeze", "cost": 70, "effect": "effect", "amount": 2,
+                 "description": "Monsters stay slowed twice as long"},
+                {"name": "Frost Reach", "cost": 60, "effect": "range", "amount": 1.3,
+                 "description": "Reaches 30% further"}],
+    "Poison": [{"name": "Strong Toxin", "cost": 90, "effect": "damage", "amount": 2,
+                "description": "Darts and poison do twice the damage"},
+               {"name": "Lingering Poison", "cost": 80, "effect": "effect", "amount": 2,
+                "description": "Poison lasts twice as long"}],
+    "Sniper": [{"name": "Armour Piercing", "cost": 200, "effect": "damage", "amount": 1.75,
+                "description": "Shots do 75% more damage"},
+               {"name": "Quick Reload", "cost": 180, "effect": "speed", "amount": 1.5,
+                "description": "Fires 50% faster"}],
+    "Support": [{"name": "Bass Boost", "cost": 120, "effect": "range", "amount": 1.3,
+                 "description": "Boosts towers 30% further away"},
+                {"name": "Overdrive", "cost": 200, "effect": "boost", "amount": 1.67,
+                 "description": "Boosted towers fire 67% faster (not 33%)"}],
+}
+SELL_RATE = 0.7                 # selling a defence gives back 70% of everything spent on it (upgrades too)
+SUPPORT_BOOST = 1 / 0.75        # a Support tower makes towers near it fire 1.33x as fast (frames between shots x 0.75)
+
+SLOW_TIME = 120                 # frames a monster stays slowed (2 seconds)
+POISON_TIME = 180               # frames a monster stays poisoned (3 seconds)
+POISON_TICK = 15                # poison does 1 damage every 15 frames
+SPLASH_RADIUS = 30              # size of the splash explosion
+SPIKE_USES = 10                 # spikes disappear after 10 monsters
+BARRIER_HEALTH = 300
+# (each monster's own health is in MONSTER_TYPES in settings.py)
+
+# The colours of the ground towers can be built on, for each map. These are the most common colours of each
+# map's ground (measured from the maps, after blurring them so small details don't matter), including the darker
+# ground in the shade next to the path and the lighter patches: (colour, how different a pixel's red/green/blue
+# can be from it and still count)
+GROUND_TOLERANCE = (22, 22, 22, 255)
+GROUND_COLOURS = {
+    0: [((84, 96, 36), GROUND_TOLERANCE), ((60, 72, 24), GROUND_TOLERANCE),          # Night Meadow: grass
+        ((60, 60, 24), GROUND_TOLERANCE), ((48, 60, 24), GROUND_TOLERANCE),          #   (darker grass)
+        ((72, 72, 24), GROUND_TOLERANCE), ((96, 108, 36), GROUND_TOLERANCE),
+        ((100, 120, 54), GROUND_TOLERANCE)],                                         #   (lighter grass)
+    1: [((144, 108, 60), GROUND_TOLERANCE), ((132, 96, 60), GROUND_TOLERANCE),       # Dusty Dunes: sand
+        ((156, 120, 72), GROUND_TOLERANCE), ((120, 84, 48), GROUND_TOLERANCE),       #   (darker sand by the path)
+        ((168, 120, 72), GROUND_TOLERANCE), ((168, 132, 72), GROUND_TOLERANCE),
+        ((178, 135, 80), GROUND_TOLERANCE)],                                         #   (lighter sand)
+    2: [((96, 108, 144), GROUND_TOLERANCE), ((84, 96, 120), GROUND_TOLERANCE),       # Frozen Falls: snow
+        ((96, 108, 132), GROUND_TOLERANCE), ((72, 84, 108), GROUND_TOLERANCE),       #   (snow in the shade)
+        ((108, 120, 156), GROUND_TOLERANCE), ((120, 132, 156), GROUND_TOLERANCE),
+        ((138, 146, 168), GROUND_TOLERANCE)],                                        #   (lighter snow)
+}
+# The path is worked out from the monsters' waypoints (not its colour), so it is exactly where they walk
+PATH_WIDTH = 44                 # how wide the stone path is (spikes and barriers go inside this)
+PATH_CLEARANCE = 2              # towers can go right up to the path (just 2 pixels away from its edge)
+PATH_SIDE_RING = 18             # the ground this far out from the edge of the path always counts as buildable
+                                # (it is in the path's shadow, so its colour is darker than the rest of the ground)
+PORTAL_CLEARANCE = 20           # and this far away from a portal
+WATER_CLEARANCE = 10            # and this far away from water (ponds, the river)
+
+# Where things are in the Sniper's watchtower picture (sniper_tower.png)
+SNIPER_GROUND_X = 39            # middle of the stone base (the point that stands on the map)
+SNIPER_GROUND_Y = 116
+SNIPER_RIFLE_HEIGHT = 93        # the rifle turns on its mount this far above the ground point
+SNIPER_BARREL_LENGTH = 42       # from the rifle's turning point to the end of the barrel
+
+
+# ---------- Game feel, hero powers, achievements and saving (change 131) ----------
+SAVE_FILE = os.path.join(BASE_DIR, "save_data.json")      # achievements and best waves are saved here
+ART_PIXEL = 3                   # each "art pixel" of the little pixel-art icons is 3x3 screen pixels
+MAX_PARTICLES = 700             # never more than this many particles on one side (so it can't slow down)
+HIT_FLASH_FRAMES = 5            # a monster flashes white for this many frames when it is hit
+SHAKE_FADE = 0.85               # screen shake gets this much smaller every frame
+WAVE_COUNTDOWN = 20 * FPS       # after wave 1, the next wave starts by itself after 20 seconds...
+EARLY_BONUS_PER_SECOND = 2      # ...or start it early for 2 crystals for every second left
+LOW_HEALTH = 30                 # at or below this health the screen pulses red and a heartbeat plays
+COMBO_TIME = 90                 # defeat another monster within 1.5 seconds to keep a combo going
+METEOR_RADIUS = 90              # Meteor Strike: how big the explosion is...
+METEOR_DAMAGE = 300             # ...how much damage it does to every monster in it...
+METEOR_FALL_FRAMES = 40         # ...how long the meteor takes to fall...
+METEOR_COOLDOWN = 45 * FPS      # ...and how long until it can be used again
+FROST_TIME = 240                # Frost Nova: slows every monster on the map for 4 seconds
+FROST_COOLDOWN = 60 * FPS
+BOUNTY_TIME = 10 * FPS          # Bounty: double crystals for defeating monsters for 10 seconds
+BOUNTY_COOLDOWN = 90 * FPS
+TARGET_MODES = ["First", "Last", "Strongest", "Closest"]
+
+# Colours of the letters used in the pixel-art pictures below ("." = see-through)
+ART_COLOURS = {"k": (22, 14, 30), "w": (255, 255, 255), "r": (230, 50, 60), "R": (140, 20, 40),
+               "y": (255, 214, 64), "Y": (214, 140, 30), "o": (255, 130, 40), "b": (150, 220, 255),
+               "B": (60, 130, 230), "g": (120, 230, 80), "G": (40, 130, 50), "p": (190, 110, 255),
+               "e": (150, 150, 160), "E": (80, 80, 92), "c": (255, 240, 200)}
+
+HEART_ART = [".kk.kk.",
+             "krrkrrk",
+             "krwrrrk",
+             "krrrrrk",
+             ".krrRk.",
+             "..kRk..",
+             "...k..."]
+SKULL_ART = ["..kkkkk..",
+             ".kwwwwwk.",
+             "kwwwwwwwk",
+             "kwkkwkkwk",
+             "kwkkwkkwk",
+             "kwwwkwwwk",
+             ".kwwwwwk.",
+             "..kwkwk..",
+             "..kkkkk.."]
+STAR_ART = ["....k....",
+            "...kyk...",
+            "kkkkyykkk",
+            "kyyyyyyyk",
+            ".kyyyyyk.",
+            ".kyyYyyk.",
+            "kyyk.kyyk",
+            "kkk...kkk"]
+EMPTY_STAR_ART = ["....k....",
+                  "...kEk...",
+                  "kkkkEEkkk",
+                  "kEEEEEEEk",
+                  ".kEEEEEk.",
+                  ".kEEEEEk.",
+                  "kEEk.kEEk",
+                  "kkk...kkk"]
+METEOR_ART = ["y........",
+              ".yo......",
+              "..oo.....",
+              "...orkk..",
+              "....kEEk.",
+              "...kEeEEk",
+              "...kEEEek",
+              "....kEEk.",
+              ".....kk.."]
+SNOWFLAKE_ART = ["....b....",
+                 ".b..b..b.",
+                 "..b.b.b..",
+                 "...bbb...",
+                 "bbbbwbbbb",
+                 "...bbb...",
+                 "..b.b.b..",
+                 ".b..b..b.",
+                 "....b...."]
+BAG_ART = ["...kkk...",
+           "....k....",
+           "...kyk...",
+           "..kyyyk..",
+           ".kyyYyyk.",
+           "kyyYyYyyk",
+           "kyyyYyyyk",
+           "kyyyyyyyk",
+           ".kkkkkkk."]
+TROPHY_ART = [".kkkkkkk.",
+              "kkyyyyykk",
+              "k.kyyyk.k",
+              ".kkyyykk.",
+              "...kyk...",
+              "...kyk...",
+              "...kyk...",
+              "..kyyyk..",
+              "..kkkkk.."]
+CURSOR_ART = ["k..........",
+              "kk.........",
+              "kwk........",
+              "kwwk.......",
+              "kwwwk......",
+              "kwwwwk.....",
+              "kwwwwwk....",
+              "kwwwwwwk...",
+              "kwwwwwwwk..",
+              "kwwwwwkkkk.",
+              "kwwkwwk....",
+              "kwk.kwwk...",
+              "kk..kwwk...",
+              "k....kwwk..",
+              ".....kwwk..",
+              "......kk..."]
+
+# What the Almanac says about each monster (from Maddox's monster designs)
+MONSTER_NOTES = {"Grunt": "The main horde. Comes in big numbers to swamp your defences.",
+                 "Tank": "Huge health and slow. A meat shield for the monsters behind it.",
+                 "Flyer": "Flies over spikes and barriers. Only towers that hit Air can reach it.",
+                 "Splitter": "Splits into 3 quick Splitlings when it is beaten.",
+                 "Runner": "Very weak but extremely fast. Slips past slow defences.",
+                 "Boss": "Massive. Stamps the ground and stuns towers near it."}
+
+# Achievements: (id, name, what you have to do)
+ACHIEVEMENTS = [("monster_mash", "Monster Mash", "Defeat your first monster"),
+                ("pest_control", "Pest Control", "Defeat 100 monsters in one game"),
+                ("giant_slayer", "Giant Slayer", "Defeat a Boss"),
+                ("not_today", "Not Today!", "Beat a wave without losing health"),
+                ("fully_loaded", "Fully Loaded", "Buy both upgrades on one tower"),
+                ("architect", "Architect", "Have 10 towers at once"),
+                ("hoarder", "Crystal Hoarder", "Save up 1000 crystals"),
+                ("early_bird", "Early Bird", "Call a wave early"),
+                ("big_bang", "Big Bang", "Defeat 5 monsters with one Meteor"),
+                ("mayhem", "MAYHEM!", "Get a 10 monster combo")]

@@ -1,11 +1,28 @@
 # main.py
-# Monster Mayhem TD - main game file.
-# Prototype 1: loading screen, main menu, map selection and a test game screen.
+# Monster Mayhem TD - the game (run this file to play).
+# Loading screen, title screen, main menu, settings, map / difficulty / mode choice, and the game itself:
+# waves of monsters walk the path, the player builds, upgrades and sells defences, and in "vs AI" mode an AI rival
+# defends its own copy of the map and both sides send monsters at each other.
+# It also has "game feel" (damage numbers, particles, screen shake, 8-bit sounds and music), hero powers,
+# a next-wave preview and countdown, achievements and a results screen (change 131 - the pieces are in effects.py).
+# (dev_mode.py runs this same game with testing tools switched on.)
 
 import os
 import sys
+import math
+import random
+import json
 import pygame
 from settings import *
+from ai_rival import AIRival    # the computer player for "vs AI" mode
+from effects import *           # particles, floating writing, sounds, hero power buttons...
+
+ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
+
+# Windows display scaling (e.g. 150% on a 1920 x 1080 laptop) made Windows stretch the game window
+# itself, which blurred everything. This tells Windows the game does its own scaling, so it stays sharp.
+# (It has to be set before pygame opens the window.)
+os.environ["SDL_WINDOWS_DPI_AWARENESS"] = "permonitorv2"
 
 
 # ---------- Helper functions ----------
@@ -18,40 +35,238 @@ def load_image(path, size=None):
             image = pygame.transform.scale(image, size)
         return image
     except (FileNotFoundError, pygame.error):
-        box = pygame.Surface(size if size else (100, 100))
+        if size:
+            box = pygame.Surface(size)
+        else:
+            box = pygame.Surface((100, 100))
         box.fill(GREY)
         return box
+
+
+def load_image_by_height(path, height):
+    """Loads a picture and shrinks it to the given height, keeping its shape (so it isn't squashed).
+    path: the image file. height: how tall it should be, in pixels.
+    Returns the scaled image, or a grey box of that height if the file is missing or broken."""
+    try:
+        image = pygame.image.load(path).convert_alpha()
+    except (FileNotFoundError, pygame.error):
+        box = pygame.Surface((height, height))
+        box.fill(GREY)
+        return box
+    width = round(image.get_width() * height / image.get_height())
+    # smoothscale gives a cleaner result than scale when shrinking a big picture a lot
+    return pygame.transform.smoothscale(image, (width, height))
+
+
+def load_animation(path, frame_count, height):
+    """Cuts a sprite sheet (all the frames side by side, the same width each) into separate frames.
+    path: the sprite sheet file. frame_count: how many frames are in it. height: how tall each frame should be.
+    Returns a list of frames, or an empty list if the file is missing or broken (so the game can use something else)."""
+    try:
+        sheet = pygame.image.load(path).convert_alpha()
+    except (FileNotFoundError, pygame.error):
+        return []
+    frame_width = sheet.get_width() // frame_count
+    width = round(frame_width * height / sheet.get_height())     # keep each frame's shape
+    frames = []
+    for number in range(frame_count):
+        frame = sheet.subsurface((number * frame_width, 0, frame_width, sheet.get_height()))
+        frames.append(pygame.transform.smoothscale(frame, (width, height)))
+    return frames
+
+
+def mirror_frames(frames):
+    """Returns mirror-image (flipped left-right) copies of a list of frames.
+    Made once when the game loads, not every time a frame is drawn, to save time."""
+    mirrored = []
+    for frame in frames:
+        mirrored.append(pygame.transform.flip(frame, True, False))
+    return mirrored
+
+
+def get_monster_files(name):
+    """Works out where one type of monster's pictures are. They are all in its own folder (e.g. Monsters/Tank)
+    and named after it in small letters (e.g. tank_walk_side.png).
+    name: the monster type, e.g. "Tank".
+    Returns (sheets, still_picture): a dictionary of its walking sprite sheet files for "side", "up" and "down",
+    and the file of its still picture (used if the side walk is missing)."""
+    return get_animation_files(name, "walk")
+
+
+def get_animation_files(name, action):
+    """Like get_monster_files, for any of a monster's animations. action: "walk" or "slam".
+    Returns (sheets, still_picture), e.g. for ("Boss", "slam"): Monsters/Boss/boss_slam_side.png, ..."""
+    folder = os.path.join(MONSTERS_DIR, name)
+    start = name.lower()
+    sheets = {}
+    for direction in ["side", "up", "down"]:
+        sheets[direction] = os.path.join(folder, start + "_" + action + "_" + direction + ".png")
+    still_picture = os.path.join(folder, start + "_side.png")
+    return sheets, still_picture
+
+
+def get_exit_damage(monster):
+    """How much health the player loses when this monster gets through the exit portal:
+    its remaining health divided by EXIT_DAMAGE_DIVIDER, rounded up (so even a nearly-beaten monster takes 1)."""
+    damage = math.ceil(monster.health / EXIT_DAMAGE_DIVIDER)
+    if damage < 1:
+        damage = 1
+    return damage
+
+
+def get_reward(monster):
+    """Crystals the player earns for defeating this monster: REWARD_RATE of its cost
+    (Splitlings aren't in MONSTER_TYPES, so they give SPLITLING_REWARD)."""
+    if monster.kind not in MONSTER_TYPES:
+        return SPLITLING_REWARD
+    return int(MONSTER_TYPES[monster.kind]["cost"] * REWARD_RATE)
+
+
+def get_monster_height(name):
+    """How tall (in pixels) a type of monster is drawn: its size from MONSTER_TYPES times the Grunt's height."""
+    return round(GRUNT_HEIGHT * MONSTER_TYPES[name]["size"])
+
+
+def get_mouse_position():
+    """Returns where the mouse is, in game coordinates (0-1280 across, 0-720 down).
+    pygame.mouse.get_pos() only finds out where the mouse is after the mouse MOVES, so if the game
+    opens with the mouse already resting on a button, the button wouldn't grow until you moved it.
+    Instead, this asks the computer where the cursor is on the whole screen and converts that
+    into a position in the game. Returns: (x, y)."""
+    desktop_x, desktop_y = pygame.mouse.get_pos(desktop=True)
+    window_x, window_y = pygame.display.get_window_position()
+    window_width, window_height = pygame.display.get_window_size()
+    # The 1280 x 720 game is stretched to fit the window, keeping its shape,
+    # so there may be black bars at the sides or top and bottom
+    scale = min(window_width / WIDTH, window_height / HEIGHT)
+    side_bar = (window_width - WIDTH * scale) / 2
+    top_bar = (window_height - HEIGHT * scale) / 2
+    x = int((desktop_x - window_x - side_bar) / scale)
+    y = int((desktop_y - window_y - top_bar) / scale)
+    return (x, y)
 
 
 def get_map_files():
     """Returns the paths of up to 3 map images from assets/Maps, sorted by name."""
     if not os.path.isdir(MAPS_DIR):
         return []
-    files = [f for f in os.listdir(MAPS_DIR) if f.lower().endswith(".png")]
+
+    # Find every .png file in the Maps folder
+    files = []
+    for file_name in os.listdir(MAPS_DIR):
+        if file_name.lower().endswith(".png"):
+            files.append(file_name)
     files.sort()
-    return [os.path.join(MAPS_DIR, f) for f in files[:3]]
+
+    # Turn the first 3 file names into full paths
+    paths = []
+    for file_name in files[:3]:
+        paths.append(os.path.join(MAPS_DIR, file_name))
+    return paths
+
+
+# Loading a font is slow, so each size is loaded once and then kept here to be reused
+font_cache = {}
+
+
+def get_font(size):
+    if size not in font_cache:
+        font_cache[size] = pygame.font.Font(None, size)
+    return font_cache[size]
 
 
 def draw_text(surface, text, size, colour, centre):
-    font = pygame.font.Font(None, size)
+    font = get_font(size)
     text_surface = font.render(text, True, colour)
     surface.blit(text_surface, text_surface.get_rect(center=centre))
+
+
+def draw_outlined_text(surface, text, size, colour, centre):
+    """Writing with a black outline round it, so it can be read on top of any map."""
+    font = get_font(size)
+    outline = font.render(text, True, BLACK)
+    rect = outline.get_rect(center=centre)
+    # Draw the black writing slightly moved in every direction, then the coloured writing on top
+    for dx in (-TEXT_OUTLINE, 0, TEXT_OUTLINE):
+        for dy in (-TEXT_OUTLINE, 0, TEXT_OUTLINE):
+            if dx != 0 or dy != 0:
+                surface.blit(outline, rect.move(dx, dy))
+    surface.blit(font.render(text, True, colour), rect)
 
 
 # ---------- Button class ----------
 
 class Button:
-    """A clickable button. Can be rectangular or round."""
+    """A clickable button. Shows an image if one is given, otherwise a coloured box."""
 
-    def __init__(self, x, y, width, height, text, colour, round_shape=False):
+    def __init__(self, x, y, width, height, text, colour, round_shape=False, image_path=None,
+                 selected_image_path=None):
         self.rect = pygame.Rect(x, y, width, height)
         self.text = text
         self.colour = colour
         self.round_shape = round_shape
+        self.image = None
+        self.selected_image = None      # a second picture, used when the button is the chosen one
+        if image_path:
+            img = load_image(image_path)
+            # Cut off the empty see-through space around the picture, so the
+            # button (and the area you can click) is only the visible part
+            visible_area = img.get_bounding_rect(min_alpha=200)
+            img = img.subsurface(visible_area)
+            new_height = int(img.get_height() * width / img.get_width())   # keeps its shape
+            self.image = pygame.transform.scale(img, (width, new_height))
+            # A mask remembers which pixels of the picture can be seen,
+            # so the rounded corners of a button don't count as part of it
+            self.mask = pygame.mask.from_surface(self.image)
+            self.hover_image = pygame.transform.scale(img, (int(width * 1.1), int(new_height * 1.1)))
+            self.rect = self.image.get_rect(center=self.rect.center)
+            if selected_image_path:
+                # Same size as the normal picture, so it is cut and scaled the same way
+                selected = load_image(selected_image_path).subsurface(visible_area)
+                self.selected_image = pygame.transform.scale(selected, (width, new_height))
+                self.selected_hover_image = pygame.transform.scale(selected, (int(width * 1.1), int(new_height * 1.1)))
 
-    def draw(self, surface, selected=False):
-        mouse_over = self.rect.collidepoint(pygame.mouse.get_pos())
-        colour = tuple(min(c + 40, 255) for c in self.colour) if mouse_over else self.colour
+    def mouse_is_over(self, position):
+        """True only if the position is on the button itself (not the see-through space around it)."""
+        if not self.rect.collidepoint(position):
+            return False
+        if self.image is None:
+            return True
+        # Check the pixel under the mouse is a visible part of the picture
+        return self.mask.get_at((position[0] - self.rect.x, position[1] - self.rect.y)) == 1
+
+    def draw(self, surface, selected=False, can_hover=True):
+        # can_hover is False when something (like the quit pop-up) is covering this button,
+        # so it doesn't light up or grow when the mouse goes over it
+        if can_hover:
+            mouse_over = self.mouse_is_over(get_mouse_position())
+        else:
+            mouse_over = False
+
+        # Image button: grows slightly when the mouse is over it
+        if self.image:
+            if selected and self.selected_image is not None:
+                normal = self.selected_image
+                bigger = self.selected_hover_image
+            else:
+                normal = self.image
+                bigger = self.hover_image
+            if mouse_over:
+                surface.blit(bigger, bigger.get_rect(center=self.rect.center))
+            else:
+                surface.blit(normal, self.rect)
+            return
+
+        # Coloured box button (used until there is an image)
+        # When the mouse is over it, make the colour lighter (add 40 to red, green and blue, max 255)
+        if mouse_over:
+            red = min(self.colour[0] + 40, 255)
+            green = min(self.colour[1] + 40, 255)
+            blue = min(self.colour[2] + 40, 255)
+            colour = (red, green, blue)
+        else:
+            colour = self.colour
+
         if self.round_shape:
             pygame.draw.ellipse(surface, colour, self.rect)
             if selected:
@@ -64,69 +279,1668 @@ class Button:
 
     def is_clicked(self, event):
         return (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
-                and self.rect.collidepoint(event.pos))
+                and self.mouse_is_over(event.pos))
 
 
 # ---------- Test monster (placeholder for the real Monster class) ----------
 
+def smooth_path(points, passes):
+    """Rounds off the corners of a path so monsters turn smoothly instead of snapping round corners.
+    It uses "corner cutting" (Chaikin's method): every line between two points is replaced by
+    two new points, a quarter and three quarters of the way along it, which cuts each corner off.
+    Doing this more than once makes the corners rounder each time.
+    points: list of (x, y) waypoints. passes: how many times to cut the corners.
+    Returns a new list of (x, y) points. The first and last points (the portals) stay the same."""
+    for count in range(passes):
+        new_points = [points[0]]
+        for i in range(len(points) - 1):
+            x1 = points[i][0]
+            y1 = points[i][1]
+            x2 = points[i + 1][0]
+            y2 = points[i + 1][1]
+            new_points.append((x1 * 0.75 + x2 * 0.25, y1 * 0.75 + y2 * 0.25))     # a quarter of the way along
+            new_points.append((x1 * 0.25 + x2 * 0.75, y1 * 0.25 + y2 * 0.75))     # three quarters of the way along
+        new_points.append(points[-1])
+        points = new_points
+    return points
+
+
+class Shockwave:
+    """The ring that spreads out along the ground from the Boss's foot when it slams the ground.
+    It grows from nothing to 'radius' pixels over SHOCKWAVE_FRAMES frames, fading out as it goes."""
+
+    def __init__(self, x, y, radius):
+        self.x = x                      # where the foot hit the ground
+        self.y = y
+        self.radius = radius
+        self.age = 0                    # frames since the slam
+
+    def update(self):
+        self.age = self.age + 1
+
+    def is_finished(self):
+        return self.age >= SHOCKWAVE_FRAMES
+
+    def draw(self, surface):
+        progress = self.age / SHOCKWAVE_FRAMES          # 0 at the slam, 1 when it has spread right out
+        size = int(self.radius * progress)
+        if size < 4:
+            return
+        fade = int(230 * (1 - progress))                # see-through-ness: fades out as it spreads
+        # Drawn on its own see-through surface so the rings can be partly see-through
+        rings = pygame.Surface((size * 2 + 8, size * 2 + 8), pygame.SRCALPHA)
+        centre = (size + 4, size + 4)
+        red, green, blue = SHOCKWAVE_COLOUR
+        pygame.draw.circle(rings, (red, green, blue, fade), centre, size, 6)                 # outer ring
+        pygame.draw.circle(rings, (red, green, blue, fade // 2), centre, int(size * 0.7), 3)  # inner ring
+        surface.blit(rings, (int(self.x) - size - 4, int(self.y) - size - 4))
+
+
 class TestMonster:
     """Moves along a fixed list of waypoints (no pathfinding, as in the Analysis)."""
 
-    def __init__(self, waypoints, speed=2):
+    def __init__(self, waypoints, animations, stride, speed=2, fly_height=0, slam_animations=None,
+                 health=100, kind="Grunt"):
+        """waypoints: list of (x, y) points to walk along.
+        animations: dictionary of frame lists for "right", "left", "up_right", "up_left", "down_right" and
+        "down_left" (the up/down ones can be None).
+        stride: how many pixels it walks in one full walk cycle. speed: pixels moved each frame.
+        fly_height: how many pixels above the path it flies (0 = it walks on the path).
+        slam_animations: its leg-lifting pictures (same layout as animations) if it slams the ground
+        every so often (the Boss), or None if it doesn't.
+        health: how much damage it can take. kind: which type of monster it is, e.g. "Tank"."""
+        self.kind = kind
+        self.max_health = health
+        self.health = health            # what's left of it decides how much it hurts the player at the exit
         self.waypoints = waypoints
-        self.x, self.y = waypoints[0]
-        self.target_index = 1
+        self.x = waypoints[0][0]        # start at the first waypoint
+        self.y = waypoints[0][1]
+        self.target_index = 1           # the waypoint it is walking towards
         self.speed = speed
+        self.animations = animations
+        self.stride = stride
+        self.distance_walked = 0        # used to pick the walking frame, so the feet match the ground
+        self.facing_right = True
+        self.direction = "right"        # "right", "left", "up" or "down"
+        self.animation_name = "right"   # the walking animation being shown now
+        self.old_animation_name = "right"   # the one it was using before its last turn
+        self.turn_frames_left = 0       # frames left of the old view fading out after a turn
+        self.fly_height = fly_height
+        # A flying monster has a see-through shadow on the path under it, so you can see where it is
+        # (made once here, not every frame). Its width is a bit under half the monster's width.
+        self.shadow = None
+        if fly_height > 0:
+            width = int(animations["right"][0].get_width() * 0.45)
+            height = int(width * 0.3)
+            self.shadow = pygame.Surface((width, height), pygame.SRCALPHA)
+            pygame.draw.ellipse(self.shadow, MONSTER_SHADOW_COLOUR, (0, 0, width, height))
+        # Ground slam (only if it has slam pictures)
+        self.slam_animations = slam_animations
+        self.slams = slam_animations is not None
+        self.slam_timer = SLAM_EVERY    # frames until the next slam
+        self.slam_frames_left = 0       # frames left of the slam it is doing now (0 = not slamming)
+        self.slam_landed = False        # True only on the frame its foot hits the ground (so towers get stunned)
+        self.shockwave = None           # the spreading ring from its last slam, or None
+        self.reached_exit = False       # True once it has walked into the exit portal (then it is removed)
+
+    def is_flying(self):
+        """True if this monster flies (like the Flyer). Flying monsters go over Spikes and Barriers,
+        and only towers that can hit the air can shoot them."""
+        return self.fly_height > 0
 
     def update(self):
+        """Moves the monster exactly 'speed' pixels along the path each frame.
+        If it reaches a waypoint part-way through a frame, it uses the rest of that frame's
+        movement to carry on towards the next waypoint, so it never slows down at waypoints.
+        A monster that slams (the Boss) stands still while it is slamming."""
+        self.slam_landed = False
+        if self.shockwave is not None:
+            self.shockwave.update()
+            if self.shockwave.is_finished():
+                self.shockwave = None
+        if self.slams:
+            if self.update_slam():
+                return                          # standing still while it slams the ground
+
         if self.target_index >= len(self.waypoints):
-            # Reached the exit: start again (later this will damage the player)
-            self.x, self.y = self.waypoints[0]
-            self.target_index = 1
+            # Reached the exit portal: it is finished (the game removes it - it does NOT start again)
+            self.reached_exit = True
             return
-        target_x, target_y = self.waypoints[self.target_index]
-        dx, dy = target_x - self.x, target_y - self.y
-        distance = (dx ** 2 + dy ** 2) ** 0.5
-        if distance <= self.speed:
-            self.x, self.y = target_x, target_y
-            self.target_index += 1
+
+        start_x = self.x                    # remembered so we know which way it moved
+        start_y = self.y
+        distance_left = self.speed          # how far it can still move this frame
+        while distance_left > 0 and self.target_index < len(self.waypoints):
+            target_x = self.waypoints[self.target_index][0]
+            target_y = self.waypoints[self.target_index][1]
+
+            # How far away the next waypoint is (Pythagoras)
+            dx = target_x - self.x
+            dy = target_y - self.y
+            distance = math.sqrt(dx * dx + dy * dy)
+
+            if distance <= distance_left:
+                # It can reach this waypoint this frame: go onto it, then keep going with what's left
+                self.x = target_x
+                self.y = target_y
+                distance_left = distance_left - distance
+                self.target_index = self.target_index + 1
+            else:
+                # Move the rest of the way towards the waypoint
+                self.x = self.x + dx / distance * distance_left
+                self.y = self.y + dy / distance * distance_left
+                distance_left = 0
+
+        moved_x = self.x - start_x
+        moved_y = self.y - start_y
+        self.distance_walked = self.distance_walked + self.speed
+        self.update_direction(moved_x, moved_y)
+        self.update_turn()
+
+    def update_slam(self):
+        """The ground slam. Counts down to the next slam. A slam has two parts: first it lifts its leg
+        (SLAM_WIND_UP frames), then it stamps it down - a shockwave spreads out from its foot - and it waits
+        SLAM_RECOVER frames before walking on. Returns True while it is slamming (so it doesn't move)."""
+        if self.slam_frames_left == 0:
+            self.slam_timer = self.slam_timer - 1
+            if self.slam_timer > 0:
+                return False                    # not time to slam yet: keep walking
+            # Time to slam
+            self.slam_timer = SLAM_EVERY
+            self.slam_frames_left = SLAM_WIND_UP + SLAM_RECOVER
+
+        self.slam_frames_left = self.slam_frames_left - 1
+        if self.slam_frames_left == SLAM_RECOVER:
+            # The leg is up and comes down: the foot hits the ground
+            self.slam_landed = True
+            self.shockwave = Shockwave(self.x, self.y + MONSTER_FEET_OFFSET, SLAM_RADIUS)
+        if self.slam_frames_left == 0:
+            self.distance_walked = 0            # walks on from the "both feet down" frame it landed on
+        return True
+
+    def update_direction(self, moved_x, moved_y):
+        """Works out which way the monster is facing from how it moved this frame.
+        moved_x, moved_y: how far it moved across and down. It only switches between side-on and
+        up/down when one is clearly bigger (1.5 times), so it doesn't flicker on diagonal bends."""
+        # It turns to face left or right when a good part of its movement (30%) is sideways. This is compared with
+        # how far it moved, not a fixed number of pixels, so slow monsters (and slowed ones) turn round too
+        moved = math.sqrt(moved_x * moved_x + moved_y * moved_y)
+        if moved > 0:
+            if moved_x > moved * 0.3:
+                self.facing_right = True
+            elif moved_x < -moved * 0.3:
+                self.facing_right = False
+
+        if self.direction == "up" or self.direction == "down":
+            walking_up_or_down = abs(moved_x) * 1.5 < abs(moved_y)
         else:
-            self.x += dx / distance * self.speed
-            self.y += dy / distance * self.speed
+            walking_up_or_down = abs(moved_y) > abs(moved_x) * 1.5
+
+        if walking_up_or_down and moved_y < 0:
+            self.direction = "up"           # walking up the screen = we see its back
+        elif walking_up_or_down and moved_y > 0:
+            self.direction = "down"         # walking down the screen = we see its front
+        elif self.facing_right:
+            self.direction = "right"
+        else:
+            self.direction = "left"
+
+    def get_animation_name(self):
+        """Returns which walking animation to use now, e.g. "right" or "up_left".
+        Walking up or down, it looks towards the last side it walked to (its head is turned that way)."""
+        if self.facing_right:
+            side = "right"
+        else:
+            side = "left"
+        if self.direction == "up" or self.direction == "down":
+            name = self.direction + "_" + side
+            if self.animations[name] is None:
+                # No back/front pictures: use the side walk, facing the last side it walked towards
+                name = side
+        else:
+            name = self.direction
+        return name
+
+    def update_turn(self):
+        """Called every frame after moving. If the monster has just turned (its animation changed),
+        it remembers the old animation so the old view can fade out over the new one."""
+        name = self.get_animation_name()
+        if name != self.animation_name:
+            self.old_animation_name = self.animation_name
+            self.animation_name = name
+            if self.distance_walked > self.speed:
+                self.turn_frames_left = TURN_BLEND_FRAMES
+            # (on its very first step there is nothing to fade from, so it just starts the right way)
+        elif self.turn_frames_left > 0:
+            self.turn_frames_left = self.turn_frames_left - 1
+
+    def get_frame(self, animation_name):
+        """Returns the picture to draw this frame from the given animation. The frame number comes from
+        how far it has walked, so one full walk cycle always covers the same distance (the planted foot
+        doesn't slide). Every direction uses the same frame number, so the legs carry on in step when it turns."""
+        frames = self.animations[animation_name]
+        position_in_cycle = (self.distance_walked % self.stride) / self.stride    # 0 to just under 1
+        number = int(position_in_cycle * len(frames))
+        return frames[number]
+
+    def get_slam_frame(self, animation_name):
+        """The picture to draw while slamming. While lifting its leg it goes through its slam pictures
+        (the leg coming up higher and higher). Then it shows the walk frame with both feet down, squashed
+        down a little for a moment as it lands, so the stamp looks heavy."""
+        if self.slam_frames_left > SLAM_RECOVER:
+            lifting = self.slam_animations[animation_name]
+            if lifting is None:
+                lifting = self.slam_animations["right"]         # no front/back slam pictures: use the side ones
+            frames_done = SLAM_WIND_UP + SLAM_RECOVER - self.slam_frames_left
+            progress = frames_done / SLAM_WIND_UP              # 0 to just under 1 while the leg lifts
+            number = int(len(lifting) * progress)
+            return lifting[number]
+        image = self.animations[animation_name][0]
+        if self.slam_frames_left > SLAM_RECOVER - SLAM_SQUASH_FRAMES:
+            width = int(image.get_width() * 1.04)               # a bit wider...
+            height = int(image.get_height() * 0.94)             # ...and shorter
+            image = pygame.transform.smoothscale(image, (width, height))
+        return image
+
+    def draw_shockwave(self, surface):
+        """Draws the shockwave ring from its last slam (if there is one). It is drawn separately, before
+        the monsters and towers, because it spreads along the ground under them."""
+        if self.shockwave is not None:
+            self.shockwave.draw(surface)
 
     def draw(self, surface):
-        pygame.draw.circle(surface, RED, (int(self.x), int(self.y)), 15)
+        """Draws the monster's current walking frame standing on its position on the path (feet on the path).
+        A flying monster is drawn fly_height pixels higher, with its shadow on the path below it.
+        While slamming it shows its slam pictures instead.
+        Just after a turn, the old view is drawn on top, getting more see-through each frame."""
+        ground = (int(self.x), int(self.y) + MONSTER_FEET_OFFSET)
+        if self.shadow is not None:
+            surface.blit(self.shadow, self.shadow.get_rect(center=ground))
+        feet = (ground[0], ground[1] - self.fly_height)
+        if self.slam_frames_left > 0:
+            image = self.get_slam_frame(self.animation_name)
+            surface.blit(image, image.get_rect(midbottom=feet))
+            return
+        image = self.get_frame(self.animation_name)
+        surface.blit(image, image.get_rect(midbottom=feet))
+        if self.turn_frames_left > 0:
+            # A copy is used so the frame stored in the animation isn't left see-through
+            old_image = self.get_frame(self.old_animation_name).copy()
+            old_image.set_alpha(int(255 * self.turn_frames_left / (TURN_BLEND_FRAMES + 1)))
+            surface.blit(old_image, old_image.get_rect(midbottom=feet))
+
+
+# ---------- Helper functions for the towers ----------
+
+def distance_between(x1, y1, x2, y2):
+    """Distance between two points (Pythagoras)."""
+    dx = x2 - x1
+    dy = y2 - y1
+    return math.sqrt(dx * dx + dy * dy)
+
+
+def get_direction(angle):
+    """Turns an angle (0 = up) into a direction: how far right and how far down one step goes."""
+    radians = math.radians(angle)
+    step_right = -math.sin(radians)
+    step_down = -math.cos(radians)
+    return (step_right, step_down)
+
+
+def draw_range_circle(surface, x, y, radius, colour):
+    """Draws a see-through circle with a solid edge."""
+    circle = pygame.Surface((radius * 2, radius * 2), pygame.SRCALPHA)
+    pygame.draw.circle(circle, (colour[0], colour[1], colour[2], 70), (radius, radius), radius)
+    pygame.draw.circle(circle, (colour[0], colour[1], colour[2], 220), (radius, radius), radius, 2)
+    surface.blit(circle, (x - radius, y - radius))
+
+
+def wrap_text(text, max_characters):
+    """Splits a sentence into lines that are no longer than max_characters."""
+    lines = []
+    current = ""
+    for word in text.split(" "):
+        if len(current) + len(word) + 1 > max_characters:
+            lines.append(current)
+            current = word
+        elif current == "":
+            current = word
+        else:
+            current = current + " " + word
+    lines.append(current)
+    return lines
+
+
+def fit_picture(picture, max_width, max_height):
+    """Makes a picture smaller (keeping its shape) so it fits inside a box."""
+    scale = min(max_width / picture.get_width(), max_height / picture.get_height(), 1)
+    new_size = (int(picture.get_width() * scale), int(picture.get_height() * scale))
+    return pygame.transform.smoothscale(picture, new_size)
+
+
+def get_ground_y(thing):
+    """Where a tower or monster touches the ground. Used to sort them top to bottom, so ones lower
+    on the screen are drawn in front (looks 3D)."""
+    if isinstance(thing, Monster):
+        return thing.y + MONSTER_FEET_OFFSET        # a monster's feet are a little below its path point
+    return thing.y                                  # a tower's y is the middle of its base
+
+
+# ---------- Monster: a walking monster with health (inherits from TestMonster) ----------
+
+class Monster(TestMonster):
+    """A monster in the game: TestMonster (walking along the path, its pictures) plus taking damage, being
+    slowed and poisoned, and being blocked by barriers. Every monster in the waves is one of these."""
+
+    def __init__(self, waypoints, animations, stride, speed, health, size, fly_height=0, kind="Grunt",
+                 slam_animations=None):
+        """waypoints, animations, stride, speed, fly_height and slam_animations are the same as TestMonster.
+        health: how much damage it takes to defeat it. size: 1 = Grunt, 2 = the Boss (twice as big).
+        kind: which type of monster it is, e.g. "Splitter" (some types do something special when defeated)."""
+        # (health and kind are kept by TestMonster, so it knows how much it hurts at the exit)
+        TestMonster.__init__(self, waypoints, animations, stride, speed, fly_height, slam_animations, health, kind)
+        # Set when it is defeated, so the game can react (e.g. a Splitter splits) - with where it was
+        self.just_defeated = False
+        self.defeated_at = None         # (x, y, target_index) where it was defeated
+        self.normal_speed = speed
+        self.size = size
+        self.height = animations["right"][0].get_height()      # how tall its pictures are drawn
+        self.slow_timer = 0
+        self.poison_timer = 0
+        self.poison_strength = 1        # damage each poison tick does (2 after a Strong Toxin upgrade)
+        self.defeated = 0               # how many times it has been "killed" (for testing)
+        self.flash_timer = 0            # frames left of flashing white after a tower hit it
+        self.announced = False          # has the game announced it arriving yet? (only the Boss is announced)
+
+    def get_body_centre(self):
+        """The middle of its body. Towers aim here, not at its feet (a flying monster's body is higher up)."""
+        feet_y = self.y + MONSTER_FEET_OFFSET - self.fly_height
+        return (self.x, feet_y - self.height * 0.45)
+
+    def take_damage(self, amount):
+        """Loses health. At 0 it is defeated: the game removes it at the end of this frame (and a Splitter splits)."""
+        if self.just_defeated:
+            return                      # already defeated this frame (e.g. hit by two towers at once)
+        self.health = self.health - amount
+        if self.health <= 0:
+            # Defeated: remember where (for splitting)
+            self.just_defeated = True
+            self.defeated_at = (self.x, self.y, self.target_index)
+            self.defeated = self.defeated + 1
+
+    def update(self, barriers=None):
+        """Moves the monster on by one frame (poison, slowing, being blocked by a barrier, then walking).
+        barriers: the barriers on its side of the game (None = no barriers)."""
+        if barriers is None:
+            barriers = []
+        if self.flash_timer > 0:
+            self.flash_timer = self.flash_timer - 1
+        # Poison: lose 1 health every POISON_TICK frames while poisoned
+        if self.poison_timer > 0:
+            self.poison_timer = self.poison_timer - 1
+            if self.poison_timer % POISON_TICK == 0:
+                self.take_damage(self.poison_strength)
+
+        # Slowed: half speed while the slow timer is running
+        if self.slow_timer > 0:
+            self.slow_timer = self.slow_timer - 1
+            self.speed = self.normal_speed / 2
+        else:
+            self.speed = self.normal_speed
+
+        # Blocked by a barrier: stop and attack it instead of moving (flying monsters just fly over it)
+        if not self.is_flying():
+            for barrier in barriers:
+                if distance_between(self.x, self.y, barrier.x, barrier.y) < 30:
+                    barrier.health = barrier.health - 2
+                    return
+
+        TestMonster.update(self)            # move along the waypoints
+
+    def get_shown_picture(self):
+        """The picture TestMonster.draw shows this frame (the same choice it makes)."""
+        if self.slam_frames_left > 0:
+            return self.get_slam_frame(self.animation_name)
+        return self.get_frame(self.animation_name)
+
+    def get_feet(self):
+        """Where the bottom middle of its picture is drawn."""
+        return (int(self.x), int(self.y) + MONSTER_FEET_OFFSET - self.fly_height)
+
+    def draw(self, surface):
+        feet_x = int(self.x)
+        feet_y = int(self.y) + MONSTER_FEET_OFFSET
+        # Frozen / poisoned rings on the ground round its feet (drawn first, so they are under it)
+        ring = pygame.Rect(0, 0, 44 * self.size, 16 * self.size)
+        ring.center = (feet_x, feet_y)
+        if self.slow_timer > 0:
+            pygame.draw.ellipse(surface, (120, 210, 255), ring, 3)                  # frozen ring
+        if self.poison_timer > 0:
+            pygame.draw.ellipse(surface, (120, 230, 60), ring.inflate(10, 4), 2)    # poison ring
+
+        TestMonster.draw(self, surface)         # the walking animation
+        if self.flash_timer > 0:
+            # Just been hit: a white copy of its picture on top, fading out
+            white = get_white_picture(self.get_shown_picture())
+            white.set_alpha(int(230 * self.flash_timer / HIT_FLASH_FRAMES))
+            surface.blit(white, white.get_rect(midbottom=self.get_feet()))
+
+        # Health bar above its head (kept on the screen if the monster is near the top).
+        # The rings stay on the ground, but a flying monster's head is fly_height higher up.
+        bar_width = 40 * self.size
+        bar_x = feet_x - bar_width // 2
+        bar_y = feet_y - self.fly_height - self.height - 8
+        if bar_y < 2:
+            bar_y = 2
+        pygame.draw.rect(surface, BLACK, (bar_x - 1, bar_y - 1, bar_width + 2, 8))
+        width = int(bar_width * self.health / self.max_health)
+        pygame.draw.rect(surface, GREEN, (bar_x, bar_y, width, 6))
+
+
+# ---------- Towers ----------
+
+class Tower:
+    """A tower that scans until a monster is in range, turns to face it, and fires once aimed."""
+
+    def __init__(self, kind, x, y, pictures):
+        self.kind = kind                    # e.g. "Standard"
+        self.stats = TOWER_TYPES[kind]
+        self.x = x                          # centre of the tower's base
+        self.y = y
+        self.pictures = pictures
+        self.angle = 0                      # which way the gun points (0 = up)
+        self.reload_timer = 0
+        self.flash_timer = 0
+        self.boosted = False                # True when a Support tower is nearby
+        self.boost = 1                      # how many times faster a Support tower makes it fire (1 = not boosted)
+        self.stun_timer = 0                 # frames left of being stunned by the Boss's ground slam
+        self.last_target = None             # the monster it last fired at (for drawing the bullet line)
+        self.upgrades = []                  # the names of the upgrades bought for it (see TOWER_UPGRADES)
+        self.spent = self.stats["cost"]     # crystals spent on it so far (selling gives back SELL_RATE of this)
+        self.defeated = 0                   # how many monsters its shots have defeated
+        self.target_mode = "First"          # which monster it aims at (T changes it - see TARGET_MODES)
+
+    def get_multiplier(self, effect):
+        """How much the upgrades bought improve one thing about it (e.g. "range"): 1 = no upgrade,
+        1.25 = 25% better. (If two upgrades improved the same thing, they would multiply together.)"""
+        multiplier = 1
+        if self.kind in TOWER_UPGRADES:
+            for upgrade in TOWER_UPGRADES[self.kind]:
+                if upgrade["name"] in self.upgrades and upgrade["effect"] == effect:
+                    multiplier = multiplier * upgrade["amount"]
+        return multiplier
+
+    def get_range(self):
+        """Range in pixels (10% further when boosted by a Support tower, and further with a range upgrade)."""
+        tower_range = self.stats["range"] * METRE * self.get_multiplier("range")
+        if self.boosted:
+            tower_range = tower_range * 1.1
+        return int(tower_range)
+
+    def get_fire_delay(self):
+        """Frames between shots (fewer = faster): faster with a "speed" upgrade, and when boosted by a Support
+        tower (self.boost times as fast). When stunned by the Boss's slam it fires at SLAM_STUN_RATE (half) the
+        rate it did before, so the frames between shots are divided by 0.5 (doubled) - boosted or not."""
+        delay = self.stats["fire_delay"] / self.get_multiplier("speed")
+        if self.boosted:
+            delay = delay / self.boost
+        delay = int(delay)
+        if self.stun_timer > 0:
+            delay = int(delay / SLAM_STUN_RATE)
+        return delay
+
+    def get_damage(self):
+        """Damage of each shot (more with a "damage" upgrade)."""
+        return self.stats["damage"] * self.get_multiplier("damage")
+
+    def get_boost(self):
+        """Support towers only: how many times faster the towers it boosts fire (more with Overdrive)."""
+        boost = SUPPORT_BOOST
+        if self.get_multiplier("boost") > 1:
+            boost = self.get_multiplier("boost")
+        return boost
+
+    def is_stunned(self):
+        return self.stun_timer > 0
+
+    def get_gun_end(self):
+        direction = get_direction(self.angle)
+        length = self.pictures["barrel_length"]
+        end_x = self.x + direction[0] * length
+        end_y = self.y + self.pictures["pivot_offset"] + direction[1] * length
+        return (int(end_x), int(end_y))
+
+    def turn_towards(self, target_angle, speed):
+        """Turns the gun a little towards target_angle, the short way round."""
+        difference = (target_angle - self.angle + 180) % 360 - 180     # between -180 and 180
+        if abs(difference) <= speed:
+            self.angle = target_angle
+        elif difference > 0:
+            self.angle = self.angle + speed
+        else:
+            self.angle = self.angle - speed
+        return difference
+
+    def update(self, target):
+        """target: the monster to shoot at (chosen by the game), or None if no monster is in range.
+        Returns True on the frame the tower fires."""
+        if self.reload_timer > 0:
+            self.reload_timer = self.reload_timer - 1
+        if self.flash_timer > 0:
+            self.flash_timer = self.flash_timer - 1
+        if self.stun_timer > 0:
+            self.stun_timer = self.stun_timer - 1
+
+        fired = False
+        if target is not None:
+            aim = target.get_body_centre()          # aim at its body, not its feet
+            dx = aim[0] - self.x
+            dy = aim[1] - (self.y + self.pictures["pivot_offset"])
+            target_angle = math.degrees(math.atan2(-dy, dx)) - 90
+            difference = self.turn_towards(target_angle, TURN_SPEED)
+            if abs(difference) <= AIM_TOLERANCE and self.reload_timer == 0:
+                self.reload_timer = self.get_fire_delay()
+                self.flash_timer = FLASH_TIME
+                self.last_target = target
+                fired = True
+        else:
+            self.angle = self.angle + IDLE_TURN_SPEED      # nothing in range: slowly scan round
+        self.angle = self.angle % 360
+        return fired
+
+    def draw(self, surface):
+        base = self.pictures["base"]
+        surface.blit(base, base.get_rect(center=(self.x, self.y + self.pictures["base_offset"])))
+
+        # Use the firing picture (with flames / cloud / ice) just after a shot
+        if self.flash_timer > 0:
+            gun = self.pictures["gun_firing"]
+            recoil = RECOIL
+        else:
+            gun = self.pictures["gun"]
+            recoil = 0
+        turned = pygame.transform.rotate(gun, self.angle)
+        direction = get_direction(self.angle)
+        gun_x = self.x - direction[0] * recoil
+        gun_y = self.y + self.pictures["pivot_offset"] - direction[1] * recoil
+        surface.blit(turned, turned.get_rect(center=(int(gun_x), int(gun_y))))
+
+        if self.boosted:
+            draw_text(surface, "+", 30, YELLOW, (self.x + 26, self.y - 30))   # boosted by Support
+        if self.is_stunned():
+            self.draw_stunned(surface)
+
+    def draw_stunned(self, surface):
+        """Three purple sparks circling above the tower while it is stunned (like it's dizzy)."""
+        for number in range(3):
+            angle = math.radians(self.stun_timer * 6 + number * 120)       # they go round as the timer counts down
+            spark_x = int(self.x + math.cos(angle) * 22)
+            spark_y = int(self.y - 52 + math.sin(angle) * 7)
+            pygame.draw.circle(surface, BLACK, (spark_x, spark_y), 7)               # dark edge so it shows up
+            pygame.draw.circle(surface, SHOCKWAVE_COLOUR, (spark_x, spark_y), 5)
+            pygame.draw.circle(surface, WHITE, (spark_x, spark_y), 2)
+
+    def draw_shot(self, surface, target):
+        """Bullet line from the end of the barrel to the target's body."""
+        gun_end = self.get_gun_end()
+        aim = target.get_body_centre()
+        pygame.draw.line(surface, self.stats["shot_colour"], gun_end, (int(aim[0]), int(aim[1])), 3)
+
+    def is_clicked(self, pos):
+        """True if the mouse position is on this tower's base."""
+        return distance_between(pos[0], pos[1] + 10, self.x, self.y) <= BASE_RADIUS + 10
+
+
+class SniperTower(Tower):
+    """The Long Range Sniper: a tall watchtower that stays still, with a rifle on top that swivels
+    to aim. It inherits the aiming and firing from Tower, but is drawn differently."""
+
+    def draw(self, surface):
+        pictures = self.pictures
+        # Soft shadow on the ground, so the tall tower looks like it's standing up (3D)
+        shadow = pictures["shadow"]
+        surface.blit(shadow, shadow.get_rect(center=(self.x + 6, self.y + 6)))
+        tower = pictures["tower"]
+        surface.blit(tower, (self.x - SNIPER_GROUND_X, self.y - SNIPER_GROUND_Y))
+
+        # The rifle is drawn from the side, so when it aims left it is flipped (keeps the scope on top).
+        # angle: 0 = up, 90 = left, 270 (-90) = right
+        if 0 < self.angle < 180:
+            rifle = pygame.transform.rotate(pictures["rifle_left"], self.angle - 90)
+        else:
+            rifle = pygame.transform.rotate(pictures["rifle_right"], self.angle + 90)
+        recoil = 0
+        if self.flash_timer > 0:
+            recoil = RECOIL
+        direction = get_direction(self.angle)
+        rifle_x = self.x - direction[0] * recoil
+        rifle_y = self.y - SNIPER_RIFLE_HEIGHT - direction[1] * recoil
+        surface.blit(rifle, rifle.get_rect(center=(int(rifle_x), int(rifle_y))))
+
+        if self.boosted:
+            draw_text(surface, "+", 30, YELLOW, (self.x + 34, self.y - 120))   # boosted by Support
+        if self.is_stunned():
+            self.draw_stunned(surface)          # (from Tower)
+
+    def draw_shot(self, surface, target):
+        """Bullet line plus a muzzle flash at the end of the rifle."""
+        Tower.draw_shot(self, surface, target)
+        gun_end = self.get_gun_end()
+        pygame.draw.circle(surface, (255, 170, 30), gun_end, 8)
+        pygame.draw.circle(surface, YELLOW, gun_end, 5)
+        pygame.draw.circle(surface, WHITE, gun_end, 2)
+
+    def is_clicked(self, pos):
+        """The Sniper is tall, so clicking anywhere on the watchtower picture counts."""
+        area = pygame.Rect(self.x - 30, self.y - SNIPER_GROUND_Y, 60, SNIPER_GROUND_Y + 15)
+        return area.collidepoint(pos)
+
+
+class SupportTower(Tower):
+    """Doesn't shoot: it boosts other towers in its range. Inherits from Tower."""
+
+    def __init__(self, kind, x, y, pictures):
+        Tower.__init__(self, kind, x, y, pictures)
+        self.animation_timer = 0
+
+    def update(self, target):
+        self.animation_timer = self.animation_timer + 1     # just animates
+        return False
+
+    def draw(self, surface):
+        frames = self.pictures["frames"]
+        frame_number = (self.animation_timer // 10) % len(frames)
+        picture = frames[frame_number]
+        surface.blit(picture, picture.get_rect(midbottom=(self.x, self.y + 22)))
+
+
+class Spikes:
+    """Barbed wire on the path: hurts every monster that walks over it, gone after SPIKE_USES monsters."""
+
+    def __init__(self, x, y, picture):
+        self.x = x
+        self.y = y
+        self.picture = picture
+        self.uses_left = SPIKE_USES
+        self.spent = TOWER_TYPES["Spikes"]["cost"]      # crystals spent on it (for selling)
+        self.monsters_on_it = []            # the monsters standing on it right now
+
+    def update(self, monsters):
+        for monster in monsters:
+            if monster.is_flying():
+                continue                    # flying monsters go over the spikes without touching them
+            on_it = distance_between(self.x, self.y, monster.x, monster.y) < 26
+            if on_it and monster not in self.monsters_on_it:
+                monster.take_damage(TOWER_TYPES["Spikes"]["damage"])     # stepped on: ouch
+                self.monsters_on_it.append(monster)
+            elif not on_it and monster in self.monsters_on_it:
+                self.monsters_on_it.remove(monster)
+                self.uses_left = self.uses_left - 1                      # walked off: one use gone
+
+    def draw(self, surface):
+        surface.blit(self.picture, self.picture.get_rect(center=(self.x, self.y)))
+
+
+class Barrier:
+    """A fence across the path that stops monsters until they break it."""
+
+    def __init__(self, x, y, picture):
+        self.x = x
+        self.y = y
+        self.picture = picture
+        self.health = BARRIER_HEALTH
+        self.spent = TOWER_TYPES["Barrier"]["cost"]     # crystals spent on it (for selling)
+
+    def draw(self, surface):
+        surface.blit(self.picture, self.picture.get_rect(center=(self.x, self.y)))
+        if self.health < BARRIER_HEALTH:
+            pygame.draw.rect(surface, BLACK, (self.x - 26, self.y - 46, 52, 8))
+            width = int(50 * self.health / BARRIER_HEALTH)
+            pygame.draw.rect(surface, (200, 160, 60), (self.x - 25, self.y - 45, width, 6))
+
+
+class HitEffect:
+    """A short expanding ring where a shot lands (bigger for Splash)."""
+
+    def __init__(self, x, y, colour, size):
+        self.x = int(x)
+        self.y = int(y)
+        self.colour = colour
+        self.size = size
+        self.timer = 12
+
+    def update(self):
+        self.timer = self.timer - 1
+
+    def draw(self, surface):
+        radius = int(self.size * (1 - self.timer / 12)) + 4
+        pygame.draw.circle(surface, self.colour, (self.x, self.y), radius, 3)
+
+
+# ---------- One side of the battle ----------
+
+class Board:
+    """One player's side of the game: their monsters, their defences, their health and crystals, and the rules
+    that make them fight. The player has one Board. (In "vs AI" mode the AI rival has another Board, on the same
+    map with the same waves - two objects of the same class.) The game itself (Game) owns the boards,
+    and also the screen, the menus, the waves and the pictures."""
+
+    def __init__(self, game):
+        """game: the Game, for the path and the monster pictures."""
+        self.game = game
+        self.monsters = []
+        self.towers = []                # Tower, SniperTower and SupportTower objects
+        self.spikes = []
+        self.barriers = []
+        self.effects = []               # hit effects (rings where shots land)
+        self.health = START_HEALTH
+        self.crystals = 0
+        self.defeated = 0               # how many monsters this side has defeated
+        self.game_over = False          # True when this side's health has reached 0
+        self.income = 0                 # extra crystals this side gets at the end of every wave (on top of the
+                                        # normal wave income - e.g. for sending monsters in "vs AI")
+        # Effects on this side (see effects.py): particles, floating writing, defeated monsters fading, rings
+        self.particles = []
+        self.texts = []
+        self.ghosts = []
+        self.rings = []
+
+    def add_particle(self, particle):
+        """Adds a particle (unless there are already MAX_PARTICLES, so it can never slow the game down)."""
+        if len(self.particles) < MAX_PARTICLES:
+            self.particles.append(particle)
+
+    def burst(self, x, y, colours, count, speed, size, life, gravity=0.0):
+        """count particles flying out from (x, y) in random directions, in random colours from the list."""
+        for number in range(count):
+            angle = random.uniform(0, math.pi * 2)
+            how_fast = random.uniform(speed * 0.3, speed)
+            speed_x = math.cos(angle) * how_fast
+            speed_y = math.sin(angle) * how_fast
+            colour = random.choice(colours)
+            particle_life = int(random.uniform(life * 0.6, life))
+            self.add_particle(Particle(x, y, speed_x, speed_y, colour, size, particle_life, gravity))
+
+    # ----- Building -----
+    def place(self, name, x, y, barrier_direction=0):
+        """Builds a defence (already checked with can_place) and pays for it. Returns the new defence."""
+        pictures = self.game.tower_pictures
+        self.crystals = self.crystals - TOWER_TYPES[name]["cost"]
+        if name == "Spikes":
+            new_thing = Spikes(x, y, pictures["Spikes"]["picture"])
+            self.spikes.append(new_thing)
+        elif name == "Barrier":
+            new_thing = Barrier(x, y, pictures["Barrier"]["pictures"][barrier_direction])
+            self.barriers.append(new_thing)
+        elif name == "Support":
+            new_thing = SupportTower(name, x, y, pictures[name])
+            self.towers.append(new_thing)
+        elif name == "Sniper":
+            new_thing = SniperTower(name, x, y, pictures[name])
+            self.towers.append(new_thing)
+        else:
+            new_thing = Tower(name, x, y, pictures[name])
+            self.towers.append(new_thing)
+        new_thing.spent = TOWER_TYPES[name]["cost"]     # (selling gives back SELL_RATE of what was spent)
+        return new_thing
+
+    # ----- Updating -----
+    def update_one_step(self):
+        """Moves this side on by one frame: monsters, towers, spikes and barriers."""
+        # Which towers are boosted by a Support tower? (If two reach it, the stronger boost counts.)
+        for tower in self.towers:
+            tower.boosted = False
+            tower.boost = 1
+            for other in self.towers:
+                if other.kind == "Support" and other is not tower and tower.kind != "Support":
+                    if distance_between(tower.x, tower.y, other.x, other.y) <= other.get_range():
+                        tower.boosted = True
+                        if other.get_boost() > tower.boost:
+                            tower.boost = other.get_boost()
+
+        for monster in self.monsters:
+            monster.update(self.barriers)
+        self.remove_finished_monsters()         # monsters that reached the exit are gone, and hurt this side
+
+        # A Boss whose foot has just hit the ground stuns the towers its shockwave reaches
+        for monster in self.monsters:
+            if monster.slam_landed:
+                self.stun_towers(monster.x, monster.y + MONSTER_FEET_OFFSET)
+                self.game.boss_slammed(self, monster)           # (shake, dust and a thud)
+            if monster.kind == "Boss" and not monster.announced:
+                monster.announced = True
+                self.game.boss_arrived(self, monster)           # "A BOSS APPROACHES!"
+
+        for tower in self.towers:
+            fired = tower.update(self.choose_target(tower))
+            if fired:
+                self.shot_hits(tower)
+
+        for spike in self.spikes:
+            spike.update(self.monsters)
+
+        # Monsters defeated this frame are removed for good, and a defeated Splitter splits into Splitlings
+        # (the Splitters are found first and split afterwards, so the list isn't changed while looping over it)
+        still_here = []
+        splitters = []
+        for monster in self.monsters:
+            if monster.just_defeated:
+                self.defeated = self.defeated + 1
+                self.crystals = self.crystals + get_reward(monster)     # crystals for defeating it
+                self.game.monster_defeated(self, monster)               # (goo, "+5", a sound, stats)
+                if monster.kind == "Splitter":
+                    splitters.append(monster)
+            else:
+                still_here.append(monster)
+        self.monsters = still_here
+        for splitter in splitters:
+            self.split(splitter)
+
+        # Remove used-up spikes, broken barriers and finished effects
+        still_here = []
+        for spike in self.spikes:
+            if spike.uses_left > 0:
+                still_here.append(spike)
+        self.spikes = still_here
+        still_here = []
+        for barrier in self.barriers:
+            if barrier.health > 0:
+                still_here.append(barrier)
+        self.barriers = still_here
+        still_here = []
+        for effect in self.effects:
+            effect.update()
+            if effect.timer > 0:
+                still_here.append(effect)
+        self.effects = still_here
+        self.particles = self.update_list(self.particles)
+        self.texts = self.update_list(self.texts)
+        self.ghosts = self.update_list(self.ghosts)
+        self.rings = self.update_list(self.rings)
+
+    def update_list(self, effects):
+        """Moves every effect in a list on by one frame. Returns a new list of the ones that haven't finished."""
+        still_here = []
+        for effect in effects:
+            effect.update()
+            if not effect.is_finished():
+                still_here.append(effect)
+        return still_here
+
+    def remove_finished_monsters(self):
+        """Monsters that walked into the exit portal are removed for good, and each one takes its remaining
+        health (see get_exit_damage) off this side's health. At 0 this side has lost.
+        Returns the list of monsters that got through."""
+        still_walking = []
+        escaped = []
+        for monster in self.monsters:
+            if monster.reached_exit:
+                escaped.append(monster)
+                self.health = self.health - get_exit_damage(monster)
+                self.game.monster_escaped(self, monster)        # (red flash, shake, "-10")
+            else:
+                still_walking.append(monster)
+        self.monsters = still_walking
+        if self.health <= 0:
+            self.health = 0
+            self.game_over = True
+        return escaped
+
+    def stun_towers(self, x, y):
+        """The Boss slammed the ground at (x, y): every tower within SLAM_RADIUS is stunned for SLAM_STUN_TIME
+        frames (it fires at half its rate). The Support tower doesn't fire, so it isn't affected - it keeps boosting."""
+        for tower in self.towers:
+            if tower.kind != "Support" and distance_between(tower.x, tower.y, x, y) <= SLAM_RADIUS:
+                tower.stun_timer = SLAM_STUN_TIME
+
+    def split(self, splitter):
+        """A Splitter has just been defeated: SPLIT_INTO small Splitlings come out where it was,
+        one behind the other along the path. They are removed for good when defeated (they don't split again)."""
+        x, y, target_index = splitter.defeated_at
+        stride = MONSTER_TYPES["Splitter"]["stride"] * GRUNT_HEIGHT * SPLITLING_SIZE    # feet don't slide
+        for number in range(SPLIT_INTO):
+            splitling = Monster(self.game.path, self.game.splitling_animations, stride, SPLITLING_SPEED,
+                                      SPLITLING_HEALTH, SPLITLING_SIZE, 0, "Splitling")
+            splitling.x = x
+            splitling.y = y
+            splitling.target_index = target_index
+            # Spread them out in a line along the path: each one is moved forward a different distance
+            # (the first one furthest ahead), using the normal moving code with a one-off bigger speed
+            gap = SPLITLING_GAP * (SPLIT_INTO - 1 - number)
+            if gap > 0:
+                splitling.speed = gap
+                TestMonster.update(splitling)
+                splitling.speed = SPLITLING_SPEED
+            self.monsters.append(splitling)
+
+    def choose_target(self, tower):
+        """Which monster a tower should shoot, out of the monsters in its range, using its targeting mode (T):
+        "First" = furthest along the path (closest to the exit portal, like most tower defence games),
+        "Last" = furthest back, "Strongest" = most health left, "Closest" = nearest to the tower.
+        Returns None if none are in range. A tower that only "targets" "Ground" (see TOWER_TYPES) can't shoot
+        flying monsters."""
+        best = None
+        best_score = 0
+        for monster in self.monsters:
+            if monster.is_flying() and "Air" not in tower.stats["targets"]:
+                continue                    # this tower can't reach monsters in the air
+            distance = distance_between(tower.x, tower.y, monster.x, monster.y)
+            if distance > tower.get_range():
+                continue
+            # A higher score = a better target (a monster walking towards a later waypoint is further along)
+            if tower.target_mode == "Last":
+                score = -monster.target_index
+            elif tower.target_mode == "Strongest":
+                score = monster.health
+            elif tower.target_mode == "Closest":
+                score = -distance
+            else:
+                score = monster.target_index
+            if best is None or score > best_score:
+                best = monster
+                best_score = score
+        return best
+
+    def shot_hits(self, tower):
+        """What happens to the monster when a tower's shot lands (upgrades make it stronger - see Tower)."""
+        monster = tower.last_target
+        colour = tower.stats["shot_colour"]
+        damage = tower.get_damage()
+        # Remember where it was hit first (where the splash explodes and the hit effect is drawn)
+        hit = monster.get_body_centre()
+        hit_x = monster.x
+        hit_y = monster.y
+        if tower.kind == "Splash":
+            # The explosion hurts every monster near where it landed
+            radius = int(SPLASH_RADIUS * tower.get_multiplier("splash"))
+            for other in self.monsters:
+                if distance_between(other.x, other.y, hit_x, hit_y) <= radius:
+                    self.hurt(other, damage, tower)
+            self.effects.append(HitEffect(hit[0], hit[1], colour, radius))
+        elif tower.kind == "Slowing":
+            self.hurt(monster, damage, tower)
+            monster.slow_timer = int(SLOW_TIME * tower.get_multiplier("effect"))
+            self.effects.append(HitEffect(hit[0], hit[1], colour, 14))
+        elif tower.kind == "Poison":
+            self.hurt(monster, damage, tower)
+            monster.poison_timer = int(POISON_TIME * tower.get_multiplier("effect"))
+            monster.poison_strength = tower.get_multiplier("damage")
+            self.effects.append(HitEffect(hit[0], hit[1], colour, 14))
+        else:
+            self.hurt(monster, damage, tower)
+            self.effects.append(HitEffect(hit[0], hit[1], WHITE, 8))
+        self.game.tower_fired(self, tower)          # (its shooting sound)
+
+    def hurt(self, monster, damage, tower):
+        """A tower's shot hurts a monster. If that shot defeats it, the tower gets the credit.
+        The monster flashes white and the game shows how much damage it did."""
+        already_defeated = monster.just_defeated
+        health_before = monster.health
+        monster.take_damage(damage)
+        if monster.just_defeated and not already_defeated:
+            tower.defeated = tower.defeated + 1
+        if not already_defeated:
+            dealt = health_before - monster.health
+            if monster.health < 0:
+                dealt = health_before           # (only count the health it actually had)
+            monster.flash_timer = HIT_FLASH_FRAMES
+            self.game.monster_hit(self, monster, dealt, tower)
+
+    # ----- Upgrading and selling -----
+    def buy_upgrade(self, tower, number):
+        """Buys upgrade number 0 or 1 for one of this side's towers. Returns True if it was bought.
+        Validation: not if it has no such upgrade, already has it, or this side can't afford it."""
+        if tower.kind not in TOWER_UPGRADES or number < 0 or number >= len(TOWER_UPGRADES[tower.kind]):
+            return False
+        upgrade = TOWER_UPGRADES[tower.kind][number]
+        if upgrade["name"] in tower.upgrades or self.crystals < upgrade["cost"]:
+            return False
+        self.crystals = self.crystals - upgrade["cost"]
+        tower.upgrades.append(upgrade["name"])
+        tower.spent = tower.spent + upgrade["cost"]
+        return True
+
+    def get_sell_price(self, thing):
+        """What selling a defence gives back: SELL_RATE of everything spent on it (rounded down)."""
+        return int(thing.spent * SELL_RATE)
+
+    def sell(self, thing):
+        """Sells one of this side's defences (tower, spikes or barrier): it is removed and SELL_RATE of what
+        was spent on it comes back as crystals. Returns the crystals given back (0 if it isn't on this side)."""
+        price = self.get_sell_price(thing)
+        if thing in self.towers:
+            self.towers.remove(thing)
+        elif thing in self.spikes:
+            self.spikes.remove(thing)
+        elif thing in self.barriers:
+            self.barriers.remove(thing)
+        else:
+            return 0
+        self.crystals = self.crystals + price
+        return price
+
+    # ----- Drawing -----
+    def draw(self, surface, selected=None):
+        """Draws this side's defences, monsters, shots and hit effects (on top of the map).
+        selected: the defence whose range circle to show, or None."""
+        for thing in self.spikes + self.barriers:
+            thing.draw(surface)
+
+        # Range circle of the selected tower goes under the towers
+        if selected in self.towers:
+            if selected.kind == "Support":
+                draw_range_circle(surface, selected.x, selected.y, selected.get_range(), YELLOW)
+            else:
+                draw_range_circle(surface, selected.x, selected.y, selected.get_range(), RANGE_GREY)
+
+        # The Boss's shockwave spreads along the ground, so it goes under the towers and monsters
+        for monster in self.monsters:
+            monster.draw_shockwave(surface)
+
+        # Draw towers and monsters from the top of the screen down, so whatever is further down appears
+        # in front (looks 3D) - e.g. a monster walking behind a tower is hidden by the tower
+        towers_and_monsters = self.towers + self.monsters
+        for thing in sorted(towers_and_monsters, key=get_ground_y):
+            thing.draw(surface)
+        for tower in self.towers:
+            if tower.flash_timer > 0 and tower.last_target is not None:
+                tower.draw_shot(surface, tower.last_target)
+        for effect in self.effects:
+            effect.draw(surface)
+        # A small star under a tower for every upgrade it has
+        for tower in self.towers:
+            for number in range(len(tower.upgrades)):
+                star_x = tower.x - 8 * (len(tower.upgrades) - 1) + number * 16
+                surface.blit(self.game.small_star, self.game.small_star.get_rect(center=(star_x, tower.y + 30)))
+        for ghost in self.ghosts:
+            ghost.draw(surface)
+        for ring in self.rings:
+            ring.draw(surface)
+        for particle in self.particles:
+            particle.draw(surface)
+        for text in self.texts:
+            text.draw(surface)
+
+
+# ---------- Bubbles on the toxic pond (Map 1) ----------
+
+def draw_pixel_art(surface, rows, centre_x, centre_y):
+    """Draws a picture made of letters (see BUBBLE_PICTURES), each letter as one square art pixel."""
+    width = len(rows[0]) * BUBBLE_PIXEL
+    height = len(rows) * BUBBLE_PIXEL
+    left = int(centre_x - width / 2)
+    top = int(centre_y - height / 2)
+    # Line it up to the pixel grid so it stays sharp and blocky
+    left = left - left % BUBBLE_PIXEL
+    top = top - top % BUBBLE_PIXEL
+    for row in range(len(rows)):
+        for column in range(len(rows[row])):
+            letter = rows[row][column]
+            if letter != ".":
+                x = left + column * BUBBLE_PIXEL
+                y = top + row * BUBBLE_PIXEL
+                pygame.draw.rect(surface, BUBBLE_COLOURS[letter], (x, y, BUBBLE_PIXEL, BUBBLE_PIXEL))
+
+
+class Bubble:
+    """A bubble on the toxic pond: it grows, floats up, pops, then starts again at a different spot."""
+
+    def __init__(self, wait, spots, other_bubbles):
+        self.wait = wait        # frames to wait before it starts (so the bubbles don't all start together)
+        self.timer = 0          # frames since this bubble started growing
+        self.spots = spots      # the places on this map's pond where it can appear
+        self.x = 0
+        self.y = 0
+        self.choose_spot(other_bubbles)
+
+    def choose_spot(self, other_bubbles):
+        """Picks a random spot on the pond that no other bubble is using."""
+        spot_is_used = True
+        while spot_is_used:
+            spot = random.choice(self.spots)
+            spot_is_used = False
+            for other in other_bubbles:
+                if other != self and other.x == spot[0] and other.y == spot[1]:
+                    spot_is_used = True
+        self.x = spot[0]
+        self.y = spot[1]
+
+    def update(self, other_bubbles):
+        if self.wait > 0:
+            self.wait = self.wait - 1
+            return
+        self.timer = self.timer + 1
+        if self.timer > BUBBLE_GROW_FRAMES + BUBBLE_RISE_FRAMES + BUBBLE_POP_FRAMES:
+            # Finished popping: wait a little, then start again somewhere else on the pond
+            self.timer = 0
+            self.wait = random.randint(20, 90)
+            self.choose_spot(other_bubbles)
+
+    def draw(self, surface):
+        if self.wait > 0:
+            return
+        if self.timer <= BUBBLE_GROW_FRAMES:
+            # 1. Growing on the surface of the sludge, with a ripple around it
+            if self.timer < BUBBLE_GROW_FRAMES / 3:
+                picture = "small"
+            elif self.timer < BUBBLE_GROW_FRAMES * 2 / 3:
+                picture = "medium"
+            else:
+                picture = "big"
+            draw_pixel_art(surface, BUBBLE_PICTURES["ripple"], self.x, self.y + 2 * BUBBLE_PIXEL)
+            draw_pixel_art(surface, BUBBLE_PICTURES[picture], self.x, self.y)
+        elif self.timer <= BUBBLE_GROW_FRAMES + BUBBLE_RISE_FRAMES:
+            # 2. Floating up, wobbling a little from side to side
+            progress = (self.timer - BUBBLE_GROW_FRAMES) / BUBBLE_RISE_FRAMES     # 0 at the start, 1 at the top
+            y = self.y - progress * BUBBLE_RISE_HEIGHT
+            x = self.x + math.sin(self.timer / 4) * BUBBLE_PIXEL
+            if progress < 0.5:
+                # the ripple it left behind is still on the sludge for a moment
+                draw_pixel_art(surface, BUBBLE_PICTURES["ripple"], self.x, self.y + 2 * BUBBLE_PIXEL)
+            draw_pixel_art(surface, BUBBLE_PICTURES["big"], x, y)
+        else:
+            # 3. Popping: a ring, then little splashes flying outwards
+            y = self.y - BUBBLE_RISE_HEIGHT
+            if self.timer <= BUBBLE_GROW_FRAMES + BUBBLE_RISE_FRAMES + BUBBLE_POP_FRAMES / 2:
+                draw_pixel_art(surface, BUBBLE_PICTURES["pop_1"], self.x, y)
+            else:
+                draw_pixel_art(surface, BUBBLE_PICTURES["pop_2"], self.x, y)
+
+
+# ---------- Flowing water (Frozen Falls' river and waterfall) ----------
+
+def make_ripple_tile(direction):
+    """A see-through square with little pixel-art ripple dashes on it. It is repeated across the water."""
+    tile = pygame.Surface((RIPPLE_TILE_SIZE, RIPPLE_TILE_SIZE), pygame.SRCALPHA)
+    random.seed(7)                  # the same pattern every time
+    for i in range(RIPPLE_COUNT):
+        x = random.randint(3, RIPPLE_TILE_SIZE // BUBBLE_PIXEL - 4) * BUBBLE_PIXEL
+        y = random.randint(1, RIPPLE_TILE_SIZE // BUBBLE_PIXEL - 4) * BUBBLE_PIXEL
+        if direction == "down":
+            pieces = [(0, 0), (0, 1), (0, 2)]           # a short line going straight down
+        elif direction == "across":
+            pieces = [(0, 0), (1, 0)]                   # a tiny flat line, like a ripple on still pond water
+        else:
+            pieces = [(0, 0), (-1, 0), (-2, 1)]         # a short line going down-left, along the river
+        for (px, py) in pieces:
+            pygame.draw.rect(tile, RIPPLE_COLOUR, (x + px * BUBBLE_PIXEL, y + py * BUBBLE_PIXEL,
+                                                    BUBBLE_PIXEL, BUBBLE_PIXEL))
+    random.seed()                   # back to normal random numbers
+    return tile
+
+
+class Spark:
+    """One little pixel spark that swirls round a portal (into it, or out of it)."""
+
+    def __init__(self, going_in):
+        self.going_in = going_in
+        self.reset()
+
+    def reset(self):
+        self.angle = random.uniform(0, 2 * math.pi)
+        self.speed = random.uniform(0.008, 0.016)        # how fast it moves in or out
+        if self.going_in:
+            self.distance = random.uniform(1.1, 1.6)     # starts outside the ring...
+        else:
+            self.distance = random.uniform(0.1, 0.4)     # ...or starts in the middle of the hole
+
+    def update(self):
+        self.angle = self.angle + 0.05                   # swirl round
+        if self.going_in:
+            self.distance = self.distance - self.speed
+            if self.distance < 0.1:                      # reached the middle: start again
+                self.reset()
+        else:
+            self.distance = self.distance + self.speed
+            if self.distance > 1.6:                      # flew away: start again
+                self.reset()
+
+
+class PortalEffect:
+    """A pulsing green glow and swirling sparks drawn on top of a portal in the map picture."""
+
+    def __init__(self, centre_x, centre_y, width, height, kind):
+        self.centre_x = centre_x
+        self.centre_y = centre_y
+        self.half_width = width / 2
+        self.half_height = height / 2
+        self.timer = random.randint(0, 100)              # so the portals don't pulse in time with each other
+        self.sparks = []
+        for i in range(PORTAL_SPARKS):
+            spark = Spark(kind == "in")
+            # spread the sparks out so they don't all start together
+            for step in range(random.randint(0, 60)):
+                spark.update()
+            self.sparks.append(spark)
+        self.glow = self.make_glow(width * 2, height * 2)
+
+    def make_glow(self, width, height):
+        """A soft ring of light round the hole (the middle stays dark so it still looks deep),
+        drawn small and made 3x bigger so it looks pixelated."""
+        small_w = max(1, int(width // BUBBLE_PIXEL))
+        small_h = max(1, int(height // BUBBLE_PIXEL))
+        glow = pygame.Surface((small_w, small_h), pygame.SRCALPHA)
+        for y in range(small_h):
+            for x in range(small_w):
+                # how far from the middle (0 = middle, 1 = edge of the oval)
+                dx = (x + 0.5 - small_w / 2) / (small_w / 2)
+                dy = (y + 0.5 - small_h / 2) / (small_h / 2)
+                distance = math.sqrt(dx * dx + dy * dy)
+                # brightest at 0.55 (the edge of the hole), fading towards the middle and the outside
+                ring = 1 - abs(distance - 0.55) / 0.45
+                if ring > 0:
+                    glow.set_at((x, y), PORTAL_GLOW_COLOUR + (int(170 * ring * ring),))
+        return pygame.transform.scale(glow, (small_w * BUBBLE_PIXEL, small_h * BUBBLE_PIXEL))
+
+    def update(self):
+        self.timer = self.timer + 1
+        for spark in self.sparks:
+            spark.update()
+
+    def draw(self, surface):
+        # The glow slowly gets brighter and dimmer (a sine wave goes smoothly up and down)
+        self.glow.set_alpha(int(150 + 90 * math.sin(self.timer * 0.05)))
+        surface.blit(self.glow, self.glow.get_rect(center=(self.centre_x, self.centre_y)))
+        for spark in self.sparks:
+            x = self.centre_x + math.cos(spark.angle) * spark.distance * self.half_width
+            y = self.centre_y + math.sin(spark.angle) * spark.distance * self.half_height
+            # snap to the 3-pixel grid so the sparks look like pixel art
+            x = int(x // BUBBLE_PIXEL) * BUBBLE_PIXEL
+            y = int(y // BUBBLE_PIXEL) * BUBBLE_PIXEL
+            # bright near the hole, darker further away
+            if spark.distance < 0.6:
+                colour = PORTAL_SPARK_COLOURS[0]
+            elif spark.distance < 1.1:
+                colour = PORTAL_SPARK_COLOURS[1]
+            else:
+                colour = PORTAL_SPARK_COLOURS[2]
+            pygame.draw.rect(surface, colour, (x, y, BUBBLE_PIXEL, BUBBLE_PIXEL))
+
+
+class FlowingWater:
+    """Ripples that slide along a river or waterfall so the water looks like it's moving.
+    The ripples only show where the water is, using a 'mask' picture (white = water, see-through = not water)."""
+
+    def __init__(self, mask_file, speed_x, speed_y, direction):
+        mask = load_image(os.path.join(EFFECTS_DIR, mask_file), (WIDTH, HEIGHT))
+        self.area = mask.get_bounding_rect()            # only the part of the screen that has water
+        self.mask = mask.subsurface(self.area).copy()
+        self.speed_x = speed_x
+        self.speed_y = speed_y
+        self.offset_x = 0
+        self.offset_y = 0
+        # Repeat the ripple square across one big sheet ONCE here (not every frame, which was slow).
+        # It is one square bigger on each side, so it can slide by up to one square.
+        tile = make_ripple_tile(direction)
+        self.sheet = pygame.Surface((self.area.width + RIPPLE_TILE_SIZE * 2, self.area.height + RIPPLE_TILE_SIZE * 2),
+                                    pygame.SRCALPHA)
+        for x in range(0, self.sheet.get_width(), RIPPLE_TILE_SIZE):
+            for y in range(0, self.sheet.get_height(), RIPPLE_TILE_SIZE):
+                self.sheet.blit(tile, (x, y))
+        self.layer = pygame.Surface(self.area.size, pygame.SRCALPHA)   # the finished ripples, reused every frame
+        self.last_shift = None
+
+    def update(self):
+        # Move the pattern a little each frame, and wrap round when it has moved one whole square
+        self.offset_x = (self.offset_x + self.speed_x) % RIPPLE_TILE_SIZE
+        self.offset_y = (self.offset_y + self.speed_y) % RIPPLE_TILE_SIZE
+
+    def draw(self, surface):
+        # Keep the ripples on the pixel grid so they stay blocky
+        shift_x = int(self.offset_x) - int(self.offset_x) % BUBBLE_PIXEL
+        shift_y = int(self.offset_y) - int(self.offset_y) % BUBBLE_PIXEL
+        # The ripples only move one art pixel every few frames, so only remake them when they have moved
+        if (shift_x, shift_y) != self.last_shift:
+            self.layer.fill((0, 0, 0, 0))
+            self.layer.blit(self.sheet, (shift_x - RIPPLE_TILE_SIZE, shift_y - RIPPLE_TILE_SIZE))
+            # Cut the ripples to the shape of the water
+            self.layer.blit(self.mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+            self.last_shift = (shift_x, shift_y)
+        surface.blit(self.layer, self.area.topleft)
+
+
+# ---------- Waves of monsters ----------
+
+def make_wave_queue(wave, multiplier):
+    """Makes the list of monsters for one wave, in the order they come out of the entrance portal.
+    wave: one line of WAVES (how many of each type, in WAVE_MONSTER_ORDER, then its special name).
+    multiplier: 1 on Easy, 2 on Medium, 3 on Hard (the Boss isn't multiplied - there's only ever one).
+    Each type is spread evenly through the wave instead of all coming out together: e.g. with 11 Grunts and
+    2 Runners, the Runners come out about a quarter and three-quarters of the way through. Every monster
+    gets a "place" from 0 (the start of the wave) to 1 (the end), then they are sorted by place.
+    The Boss comes out last, after everything else."""
+    places = []
+    for column in range(len(WAVE_MONSTER_ORDER)):
+        name = WAVE_MONSTER_ORDER[column]
+        count = wave[column]
+        if name != "Boss":
+            count = count * multiplier
+        for number in range(count):
+            if name == "Boss":
+                place = 2                               # after everything else
+            else:
+                place = (number + 0.5) / count          # spread evenly between 0 and 1
+            places.append((place, column, name))        # (column too, so ties always sort the same way)
+    places.sort()
+    queue = []
+    for place, column, name in places:
+        queue.append(name)
+    return queue
+
+
+class WaveManager:
+    """Keeps track of the waves: which wave it is, which monsters are still to come out of the entrance
+    portal in this wave (a queue - first in, first out), and when the next one comes out."""
+
+    def __init__(self, multiplier):
+        """multiplier: from DIFFICULTIES (1 = Easy, 2 = Medium, 3 = Hard)."""
+        self.multiplier = multiplier
+        self.wave_number = 0            # 0 = the first wave hasn't started yet
+        self.queue = []                 # names of the monsters still to come out this wave, in order
+        self.spawn_gap = SPAWN_GAP / multiplier     # more monsters on Hard come out faster (same wave length)
+        self.spawn_timer = 0            # frames until the next monster comes out
+        self.banner_timer = 0           # frames left of showing "Wave 4 - Runners appear!"
+        self.special = ""               # the current wave's special name (or the AI's message)
+
+    def has_more_waves(self):
+        return self.wave_number < len(WAVES)
+
+    def get_special(self):
+        """The special name of the current wave (e.g. "Runner rush"), or "" if it hasn't got one."""
+        return self.special
+
+    def start_next_wave(self):
+        """Starts the next wave in WAVES (times the difficulty multiplier).
+        Validation: does nothing if all the waves are done."""
+        if not self.has_more_waves():
+            return
+        self.wave_number = self.wave_number + 1
+        wave = WAVES[self.wave_number - 1]
+        self.queue = make_wave_queue(wave, self.multiplier)
+        self.special = wave[len(WAVE_MONSTER_ORDER)]
+        self.spawn_timer = 1            # the first monster comes out on the very next frame
+        self.banner_timer = WAVE_BANNER_FRAMES
+
+    def is_spawning(self):
+        """True while this wave still has monsters waiting to come out."""
+        return len(self.queue) > 0
+
+    def update(self):
+        """Called every frame. Returns the name of the monster that comes out this frame, or None."""
+        if self.banner_timer > 0:
+            self.banner_timer = self.banner_timer - 1
+        if len(self.queue) == 0:
+            return None
+        self.spawn_timer = self.spawn_timer - 1
+        if self.spawn_timer > 0:
+            return None
+        self.spawn_timer = self.spawn_timer + self.spawn_gap      # (keeps any fraction, so Hard stays exact)
+        return self.queue.pop(0)                                  # the front of the queue comes out first
 
 
 # ---------- Main game class ----------
 
 class Game:
     def __init__(self):
+        # The player's side of the game (monsters, defences, health, crystals). It is made first, because the
+        # "properties" further down (self.monsters, self.health ...) pass straight through to it
+        self.player = Board(self)
         pygame.init()
-        self.screen = pygame.display.set_mode((WIDTH, HEIGHT))
+        # SCALED: the game is still drawn at 1280 x 720, and pygame stretches it sharply to fit the screen
+        # (the mouse position is changed back to 1280 x 720 automatically, so no other code changes)
+        if FULLSCREEN:
+            self.screen = pygame.display.set_mode((WIDTH, HEIGHT), pygame.SCALED | pygame.FULLSCREEN)
+        else:
+            self.screen = pygame.display.set_mode((WIDTH, HEIGHT), pygame.SCALED)
         pygame.display.set_caption(TITLE)
         self.clock = pygame.time.Clock()
         self.state = "loading"          # which screen is showing
         self.loading_progress = 0       # 0 to 100
+        self.loading_frame = 0          # counts frames since the loading screen started
+        self.fade_frame = 0             # counts frames since the fade started
+        self.transition_frame = 0       # counts frames since PLAY was clicked (night falling)
+        self.old_screen = None          # a picture of the last screen, faded out over the new one
+        self.screen_fade_left = 0       # frames left of that fade (0 = not fading)
 
         # Load map images
         self.map_paths = get_map_files()
-        self.map_previews = [load_image(p, (340, 200)) for p in self.map_paths]
+        self.map_previews = []
+        for path in self.map_paths:
+            self.map_previews.append(load_image(path, (336, 188)))     # fits the hole in the card frame
         self.selected_map = 0
         self.selected_difficulty = "Easy"
+        # Monster pictures are loaded once here, not every frame: one set of walking animations
+        # for each type of monster in MONSTER_TYPES, kept in a dictionary (e.g. self.monster_animations["Tank"])
+        self.monster_animations = {}
+        self.slam_animations = {}       # only for monsters that slam the ground (the Boss)
+        for name in MONSTER_TYPES:
+            sheets, still_picture = get_monster_files(name)
+            self.monster_animations[name] = self.load_walk_animations(sheets, MONSTER_WALK_FRAMES, still_picture,
+                                                                      get_monster_height(name))
+            if MONSTER_TYPES[name]["slams"]:
+                sheets, still_picture = get_animation_files(name, "slam")
+                self.slam_animations[name] = self.load_walk_animations(sheets, SLAM_FRAMES, still_picture,
+                                                                       get_monster_height(name))
 
-        # Main menu buttons
-        self.play_button = Button(WIDTH // 2 - 120, 350, 240, 70, "Play", GREEN)
-        self.quit_button = Button(WIDTH // 2 - 120, 450, 240, 70, "Quit", RED)
+        # Title screen images (smaller sizes = more compact)
+        titles = os.path.join(ASSETS_DIR, "Titles")
+        self.background = load_image(os.path.join(ASSETS_DIR, "Backgrounds", "background.png"), (WIDTH, HEIGHT))
+        # Zombie apocalypse version (blood moon, graves, fog) used once you're past the title screen
+        self.menu_background = load_image(os.path.join(ASSETS_DIR, "Backgrounds", "background_blood_moon.png"),
+                                          (WIDTH, HEIGHT))
+        self.welcome_img = load_image(os.path.join(titles, "welcome.png"), (380, 89))
+        self.title_img = load_image(os.path.join(titles, "monster_mayhem.png"), (780, 277))
+        self.small_title_img = load_image(os.path.join(titles, "monster_mayhem.png"), (780, 277))
+        # PLAY is a normal Button now, so the see-through space round the picture is cut off
+        # and it only grows when the mouse is actually on the button (centre stays at 640, 520)
+        self.play_button = Button(WIDTH // 2 - 130, 470, 260, 100, "Play", GREEN,
+                                  image_path=os.path.join(titles, "play.png"))
 
-        # Map selection buttons
-        self.map_boxes = [pygame.Rect(70 + i * 400, 150, 340, 200) for i in range(3)]
-        self.difficulty_buttons = [
-            Button(330 + i * 230, 420, 160, 90, name, BLUE, round_shape=True)
-            for i, name in enumerate(["Easy", "Medium", "Hard"])
-        ]
-        self.start_button = Button(WIDTH - 280, 600, 220, 70, "Play", GREEN)
-        self.back_button = Button(60, 600, 220, 70, "Back", GREY)
+        # Main menu buttons - staggered left, right, left, right
+        self.battle_button = Button(WIDTH // 2 - 260, 320, 440, 58, "Battle", GREEN,
+                                    image_path=os.path.join(titles, "battle.png"))
+        # This picture's bar is longer (for the longer words), so it's 501 wide to stay the same height as the others
+        self.towers_button = Button(WIDTH // 2 - 180, 392, 501, 58, "Towers & Monsters", BLUE,
+                                    image_path=os.path.join(titles, "tower&monsters.png"))
+        self.store_button = Button(WIDTH // 2 - 260, 464, 440, 58, "Store", GREY,
+                                   image_path=os.path.join(titles, "store.png"))
+        self.quit_button = Button(WIDTH // 2 - 180, 536, 440, 58, "Quit", RED,
+                                  image_path=os.path.join(titles, "quit.png"))
+
+        # Quit pop-up
+        self.show_quit_popup = False
+        self.popup_rect = pygame.Rect(WIDTH // 2 - 270, HEIGHT // 2 - 115, 540, 230)
+        self.yes_button = Button(WIDTH // 2 - 215, HEIGHT // 2 + 10, 190, 65, "Yes", RED,
+                                 image_path=os.path.join(titles, "yes.png"))
+        self.no_button = Button(WIDTH // 2 + 25, HEIGHT // 2 + 10, 190, 65, "No", GREEN,
+                                image_path=os.path.join(titles, "no.png"))
+
+        # Settings button (top left of the main menu, and a smaller one in the game's top bar)
+        self.show_settings = False
+        self.settings_button = Button(20, 20, 56, 56, "Settings", GREY,
+                                      image_path=os.path.join(titles, "settings.png"))
+        self.game_settings_button = Button(8, 5, 40, 40, "Settings", GREY,
+                                           image_path=os.path.join(titles, "settings.png"))
+
+        # Starts the next wave of monsters (only shown between waves)
+        x, y, width, height = WAVE_BUTTON
+        self.wave_button = Button(x, y, width, height, "Start Wave", GREEN)
+        # Shown when the player's health reaches 0
+        self.game_over = False
+        self.game_over_button = Button(WIDTH // 2 - 130, 584, 260, 64, "Main Menu", BLUE)     # (on the results box)
+
+        # Testing buttons: speed up the game (bottom right of the game screen)...
+        self.speed_button = Button(1214, 656, 52, 52, "Speed", GREY,
+                                   image_path=os.path.join(titles, "fast_forward.png"))
+        # ...and a row along the bottom left with a spawn button for each type of monster in MONSTER_TYPES.
+        # They are made in a loop, so a new monster added to MONSTER_TYPES gets its own button automatically.
+        # The dictionary links each button to its monster's name, e.g. self.spawn_buttons["Tank"]
+        self.spawn_buttons = {}
+        x = SPAWN_BUTTON_X
+        for name in MONSTER_TYPES:
+            if name == "Boss":
+                colour = RED                # the Boss button is red so it stands out
+            else:
+                colour = SPAWN_BUTTON_COLOUR
+            self.spawn_buttons[name] = Button(x, SPAWN_BUTTON_Y, SPAWN_BUTTON_WIDTH, SPAWN_BUTTON_HEIGHT,
+                                              name, colour)
+            x = x + SPAWN_BUTTON_WIDTH + SPAWN_BUTTON_GAP
+        self.speed_number = 0           # which of GAME_SPEEDS is being used (0 = the first one, normal speed)
+
+        # Settings panel: each button's text is the label shown next to it
+        # (Game speed is not in here - it will be its own feature in the game itself)
+        # The panel is just big enough for one column of options, so it looks neat
+        self.settings_rect = pygame.Rect(WIDTH // 2 - 200, HEIGHT // 2 - 200, 400, 400)
+        column_x = self.settings_rect.x + 70
+        top_y = self.settings_rect.y + 85
+        gap = 72                        # distance from one option to the next
+
+        # Sound is ONE button that swaps between on and off when clicked.
+        # There are two pictures in the same place, and only the one that matches is shown.
+        self.sound_on = True            # sound starts on
+        self.sound_on_button = Button(column_x, top_y, 56, 56, "Sound: On", BLUE,
+                                      image_path=os.path.join(titles, "sound_on.png"))
+        self.sound_off_button = Button(column_x, top_y, 56, 56, "Sound: Off", BLUE,
+                                       image_path=os.path.join(titles, "sound_off.png"))
+
+        # Music works the same way: the "off" picture has a red line across the note
+        self.music_on = True            # music starts on
+        self.music_on_button = Button(column_x, top_y + gap, 56, 56, "Music: On", BLUE,
+                                      image_path=os.path.join(titles, "music.png"))
+        self.music_off_button = Button(column_x, top_y + gap, 56, 56, "Music: Off", BLUE,
+                                       image_path=os.path.join(titles, "music_off.png"))
+
+        # Help button, and a small "coming soon" panel that opens when it's clicked
+        self.help_button = Button(column_x, top_y + gap * 2, 56, 56, "Help", BLUE,
+                                  image_path=os.path.join(titles, "help.png"))
+        self.show_help = False
+        self.help_rect = pygame.Rect(WIDTH // 2 - 210, HEIGHT // 2 - 110, 420, 220)
+        self.help_close_button = Button(self.help_rect.right - 58, self.help_rect.y + 12, 44, 44,
+                                        "Close", RED, image_path=os.path.join(titles, "close.png"))
+        self.close_settings_button = Button(self.settings_rect.right - 58, self.settings_rect.y + 12, 44, 44,
+                                            "Close", RED, image_path=os.path.join(titles, "close.png"))
+        self.save_button = Button(WIDTH // 2 - 62, self.settings_rect.bottom - 80, 56, 56, "Save", GREEN,
+                                  image_path=os.path.join(titles, "confirm.png"))
+
+        # Map select screen: pixel-art headings (drawn 4x bigger so they match the PLAY button)
+        self.choose_map_heading = load_image(os.path.join(UI_DIR, "heading_choose_map.png"))
+        # See-through dark layer over the background, so the maps and buttons stand out
+        self.dark_shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        self.dark_shade.fill((8, 6, 16, 175))
+
+        # Map cards: a pixel-art frame round each map picture, with the map's name underneath
+        self.card_frame = load_image(os.path.join(UI_DIR, "card_frame.png"))
+        self.card_frame_hover = load_image(os.path.join(UI_DIR, "card_frame_hover.png"))
+        self.card_frame_selected = load_image(os.path.join(UI_DIR, "card_frame_selected.png"))
+        self.map_names = []                 # white name for each map
+        self.map_names_selected = []        # gold name, used for the chosen map
+        for i in range(3):
+            self.map_names.append(load_image(os.path.join(UI_DIR, f"map_name_{i + 1}.png")))
+            self.map_names_selected.append(load_image(os.path.join(UI_DIR, f"map_name_{i + 1}_selected.png")))
+        # Soft gold glow drawn behind the chosen card
+        self.card_glow = pygame.Surface((380, 276), pygame.SRCALPHA)
+        pygame.draw.rect(self.card_glow, (255, 200, 60, 60), self.card_glow.get_rect(), border_radius=18)
+
+        # 3 map cards side by side (360 x 256 each), each 410 pixels further right
+        self.map_boxes = []
+        for i in range(3):
+            self.map_boxes.append(pygame.Rect(50 + i * 410, 106, 360, 256))
+
+        # Easy / Medium / Hard pixel-art buttons (the chosen one has a gold border)
+        self.difficulty_heading = load_image(os.path.join(UI_DIR, "heading_difficulty.png"))
+        self.difficulty_buttons = []
+        names = ["Easy", "Medium", "Hard"]
+        for i in range(3):
+            file_name = names[i].lower()
+            self.difficulty_buttons.append(Button(272 + i * 260, 430, 216, 80, names[i], BLUE,
+                                                  image_path=os.path.join(UI_DIR, f"button_{file_name}.png"),
+                                                  selected_image_path=os.path.join(UI_DIR, f"button_{file_name}_selected.png")))
+        # Game mode: "Solo" or "vs AI" (an AI rival defends its own copy of the map against the same waves).
+        # Two buttons between Back and Play - the chosen one has a gold border
+        self.offers_modes = True        # (the map screen shows the Solo / vs AI choice)
+        self.selected_mode = "Solo"
+        self.mode_buttons = []
+        for i in range(len(GAME_MODES)):
+            self.mode_buttons.append(Button(420 + i * 230, 605, 210, 70, GAME_MODES[i], SPAWN_BUTTON_COLOUR))
+        # Back (bottom left) and Play (bottom right) are the same size, level with each other
+        self.start_button = Button(975, 600, 230, 80, "Play", GREEN,
+                                   image_path=os.path.join(titles, "play.png"))
+        self.back_button = Button(75, 600, 230, 80, "Back", GREY,
+                                  image_path=os.path.join(UI_DIR, "button_back.png"))
+
+        # ----- Building defences -----
+        # The Splitter's pictures, drawn smaller, for the Splitlings it splits into (loaded once here)
+        sheets, still_picture = get_monster_files("Splitter")
+        self.splitling_animations = self.load_walk_animations(sheets, MONSTER_WALK_FRAMES, still_picture,
+                                                              round(GRUNT_HEIGHT * SPLITLING_SIZE))
+        self.tower_pictures = {}
+        self.load_tower_pictures()
+        self.icons = {}
+        self.make_icons()
+        self.selected = None            # the thing whose range / info is showing
+        self.dragging = None            # name of the defence being dragged, or None
+        self.barrier_direction = 0      # which of the 4 barrier pictures to use
+        self.menu_open = True
+        self.ground_mask = None
+        self.path_mask = None
+        # Round "stamps" used to check what's under a tower or a path object
+        self.base_mask = self.make_stamp(BASE_RADIUS)
+        self.path_stamp = self.make_stamp(PATH_RADIUS)
+
+        # ----- "vs AI": an AI rival defends its own copy of the map against the same waves -----
+        self.rival = None               # the AI's Board in "vs AI" mode (None in Solo)
+        self.ai = None                  # the AIRival that builds the AI's towers
+        self.watching_ai = False        # True while the player is watching the AI's side (Tab)
+        self.winner = None              # "player", "ai" or "draw" when a "vs AI" game is decided
+        self.rival_view = None          # the small picture of the AI's side (remade every few frames)
+        self.rival_view_timer = 0
+        self.menu_page = "Build"        # which tab of the side menu is showing: "Build" or "Send"
+        # Small pictures of the monsters for the Send cards (made once here)
+        self.send_icons = {}
+        for name in SEND_ORDER:
+            self.send_icons[name] = fit_picture(self.monster_animations[name]["right"][0], 70, 70)
+
+        # ----- Game feel, hero powers and achievements (change 131) -----
+        self.sounds = SoundBank()       # every sound effect and the music (made in code - see effects.py)
+
+        # Pixel-art pictures (made once)
+        self.heart_icon = make_art(HEART_ART, ART_PIXEL)
+        self.skull_icon = make_art(SKULL_ART, ART_PIXEL)
+        self.star_picture = make_art(STAR_ART, 6)
+        self.empty_star_picture = make_art(EMPTY_STAR_ART, 6)
+        self.small_star = make_art(STAR_ART, 2)
+        self.trophy_icon = make_art(TROPHY_ART, 4)
+        self.meteor_picture = make_art(METEOR_ART, 6)
+        self.crystal_icon = load_image_by_height(CRYSTAL_IMAGE, 32)
+        self.red_vignette = make_vignette((220, 20, 30))
+        self.blue_vignette = make_vignette((120, 200, 255))
+        self.firefly_glow = pygame.Surface((24, 24), pygame.SRCALPHA)
+        for radius in range(12, 0, -2):
+            pygame.draw.circle(self.firefly_glow, (200, 255, 120, 14), (12, 12), radius)
+        self.preview_icons = {}
+        for name in MONSTER_TYPES:
+            self.preview_icons[name] = fit_picture(self.monster_animations[name]["right"][0], 44, 40)
+        self.almanac_frames = None      # the Almanac's walking pictures (made the first time it is opened)
+        self.almanac_timer = 0
+
+        # A pixel-art mouse pointer (if the computer allows it)
+        try:
+            pointer = make_art(CURSOR_ART, 2)
+            pygame.mouse.set_cursor(pygame.cursors.Cursor((0, 0), pointer))
+        except (pygame.error, TypeError):
+            pass
+
+        # Hero powers along the bottom left (above the spawn buttons in dev_mode.py)
+        y = HEIGHT - 80
+        if TEST_BUTTONS:
+            y = SPAWN_BUTTON_Y - 76
+        self.abilities = [Ability("Meteor Strike", "Q", make_art(METEOR_ART, 5), METEOR_COOLDOWN, 14, y),
+                          Ability("Frost Nova", "W", make_art(SNOWFLAKE_ART, 5), FROST_COOLDOWN, 88, y),
+                          Ability("Bounty", "E", make_art(BAG_ART, 5), BOUNTY_COOLDOWN, 162, y)]
+        # Saved progress (achievements and best waves)
+        self.save_data = self.load_save()
+        self.toasts = []
+        self.reset_extras()
 
     # ----- Main loop -----
     def run(self):
@@ -142,11 +1956,81 @@ class Game:
             if event.type == pygame.QUIT:
                 self.quit()
 
+            # While the quit pop-up is open, only Yes and No can be clicked
+            if self.show_quit_popup:
+                if self.yes_button.is_clicked(event):
+                    if self.state == "playing":
+                        # In a game, Yes leaves the game and goes back to the main menu
+                        self.show_quit_popup = False
+                        self.change_screen("main_menu")
+                    else:
+                        self.quit()
+                elif self.no_button.is_clicked(event):
+                    self.show_quit_popup = False
+                elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                    self.show_quit_popup = False    # Esc again = same as No
+                continue
+
+            # While the help panel is open, only its X button (or Esc) works
+            if self.show_help:
+                if self.help_close_button.is_clicked(event):
+                    self.show_help = False
+                elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                    self.show_help = False
+                continue
+
+            # While the settings panel is open, only its buttons can be used
+            if self.show_settings:
+                if self.close_settings_button.is_clicked(event) or self.save_button.is_clicked(event):
+                    self.show_settings = False
+                elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                    self.show_settings = False      # Esc = same as Close
+                elif self.sound_on_button.is_clicked(event):
+                    # Both sound buttons are in the same place, so clicking swaps on <-> off
+                    if self.sound_on:
+                        self.sound_on = False
+                    else:
+                        self.sound_on = True
+                elif self.music_on_button.is_clicked(event):
+                    # Same idea for music: clicking swaps on <-> off
+                    if self.music_on:
+                        self.music_on = False
+                    else:
+                        self.music_on = True
+                elif self.help_button.is_clicked(event):
+                    self.show_help = True
+                continue
+
+            # Esc opens the "are you sure" pop-up (on a menu Yes closes the game, in a game Yes goes back
+            # to the main menu). It does nothing during the loading screen, the fade, or the night-falling transition.
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                if (self.state != "loading" and self.state != "fading"
+                        and self.state != "night_falling"):
+                    self.dragging = None
+                    self.show_quit_popup = True
+                    continue
+
             if self.state == "menu":
                 if self.play_button.is_clicked(event):
-                    self.state = "map_select"
+                    # Start the "night falls" transition into the main menu
+                    self.transition_frame = 0
+                    self.state = "night_falling"
+
+            elif self.state == "main_menu":
+                if self.battle_button.is_clicked(event):
+                    self.change_screen("map_select")
+                elif self.towers_button.is_clicked(event):
+                    self.change_screen("towers_info")
+                elif self.store_button.is_clicked(event):
+                    self.change_screen("store")
                 elif self.quit_button.is_clicked(event):
-                    self.quit()
+                    self.show_quit_popup = True
+                elif self.settings_button.is_clicked(event):
+                    self.show_settings = True
+
+            elif self.state == "towers_info" or self.state == "store":
+                if self.back_button.is_clicked(event):
+                    self.change_screen("main_menu")
 
             elif self.state == "map_select":
                 for i, box in enumerate(self.map_boxes):
@@ -155,86 +2039,2354 @@ class Game:
                 for button in self.difficulty_buttons:
                     if button.is_clicked(event):
                         self.selected_difficulty = button.text
+                if self.offers_modes:
+                    for button in self.mode_buttons:
+                        if button.is_clicked(event):
+                            self.selected_mode = button.text
                 if self.back_button.is_clicked(event):
-                    self.state = "menu"
+                    self.change_screen("main_menu")
                 elif self.start_button.is_clicked(event):
                     self.start_game()
 
             elif self.state == "playing":
-                if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
-                    self.state = "menu"
+                self.handle_game_event(event)
+
+    def handle_game_event(self, event):
+        """One click or key press on the game screen (the pop-ups and Esc are dealt with before this).
+        In "vs AI", Tab watches the AI's side (and back) - while watching, only Tab, P and F work."""
+        if self.rival is not None and not self.is_finished() and event.type == pygame.KEYDOWN and event.key == pygame.K_TAB:
+            self.dragging = None
+            self.aiming = False
+            self.watching_ai = not self.watching_ai
+            return
+        if self.is_finished():
+            # Game over: only the Main Menu button works
+            if self.game_over_button.is_clicked(event):
+                self.change_screen("main_menu")
+            return
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_p:
+            self.paused = not self.paused
+            return
+        if self.paused:
+            return                      # paused: nothing else works until P is pressed again
+        if event.type == pygame.KEYDOWN and self.handle_key(event.key):
+            return
+        if self.watching_ai:
+            return                      # watching the AI's side: you can't build or use powers on it
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 3:
+            # Right click cancels whatever you were doing
+            self.dragging = None
+            self.aiming = False
+            self.selected = None
+            return
+        if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            for number in range(len(self.abilities)):
+                if self.abilities[number].rect.collidepoint(event.pos):
+                    self.use_ability(number)
+                    return
+            if self.aiming:
+                self.aim_meteor(event.pos)
+                return
+        if self.game_settings_button.is_clicked(event):
+            self.dragging = None
+            self.show_settings = True
+        elif self.can_start_wave() and self.wave_button.is_clicked(event):
+            self.start_wave()
+        elif self.speed_button.is_clicked(event):
+            self.next_speed()                   # fast forward: 1x -> 2x -> 4x
+        elif TEST_BUTTONS and self.click_spawn_buttons(event):
+            pass                        # a monster was spawned, so the click isn't used for towers
+        elif event.type == pygame.MOUSEWHEEL:
+            self.turn_barrier()
+        elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            self.handle_click(event.pos)
+        elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+            if self.dragging is not None:
+                self.drop(event.pos)
+
+    def handle_key(self, key):
+        """A key press during the game. Returns True if the key did something.
+        Space = start the wave, F = fast forward, H = controls, D = damage numbers on/off, T = what the chosen
+        tower aims at, R = turn the barrier, Q W E = hero powers, 1-8 = pick up a defence."""
+        if key == pygame.K_f:
+            self.next_speed()
+            return True
+        if self.watching_ai:
+            return False
+        if key == pygame.K_SPACE:
+            if self.can_start_wave():
+                self.start_wave()
+            return True
+        if key == pygame.K_h:
+            if self.help_timer > 0:
+                self.help_timer = 0
+            else:
+                self.help_timer = 60 * FPS
+            return True
+        if key == pygame.K_d:
+            self.show_damage = not self.show_damage
+            return True
+        if key == pygame.K_t:
+            self.change_target_mode()
+            return True
+        if key == pygame.K_r:
+            self.turn_barrier()
+            return True
+        if TEST_BUTTONS and key == pygame.K_n:
+            self.skip_to_next_wave()                # TEST KEY
+            return True
+        if TEST_BUTTONS and key == pygame.K_c:
+            self.crystals = self.crystals + 500     # TEST KEY
+            return True
+        ability_keys = [pygame.K_q, pygame.K_w, pygame.K_e]
+        for number in range(len(ability_keys)):
+            if key == ability_keys[number]:
+                self.use_ability(number)
+                return True
+        number_keys = [pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4, pygame.K_5, pygame.K_6, pygame.K_7, pygame.K_8]
+        for number in range(len(number_keys)):
+            if key == number_keys[number]:
+                self.pick_defence(MENU_ORDER[number])
+                return True
+        return False
+
+    def is_finished(self):
+        """True when the game has ended - the player has no health left, or (in "vs AI") someone has won -
+        so it stops and only the Main Menu button works. Also when every wave is beaten in Solo (VICTORY!)."""
+        return self.game_over or self.winner is not None or self.victory
+
+    def load_walk_animations(self, sheets, frame_count, still_image_path, height):
+        """Loads a monster's walking animations once, when the game starts.
+        sheets: dictionary of sprite sheet files for "side", "up" and "down". frame_count: frames in each sheet.
+        still_image_path: a single picture to use if the side walk is missing. height: how tall to draw it.
+        Returns a dictionary of frame lists for "right", "left", "up_right", "up_left", "down_right" and "down_left".
+        The back and front pictures have the head turned to the right, so the "_left" lists are mirror copies.
+        The up/down lists are None if their sheet is missing."""
+        right = load_animation(sheets["side"], frame_count, height)
+        if len(right) == 0:
+            # Side walk missing: use the still picture as a one-frame "animation" (or a grey box if that's missing too)
+            right = [load_image_by_height(still_image_path, height)]
+        animations = {"right": right, "left": mirror_frames(right),
+                      "up_right": None, "up_left": None, "down_right": None, "down_left": None}
+        for direction in ["up", "down"]:
+            frames = load_animation(sheets[direction], frame_count, height)
+            if len(frames) > 0:
+                animations[direction + "_right"] = frames
+                animations[direction + "_left"] = mirror_frames(frames)
+        return animations
+
+    def get_map_path(self):
+        """Returns the list of waypoints (x, y) for the selected map.
+        Validation: if the map has no path, or a path with fewer than 2 points,
+        a simple straight path is used instead so the game doesn't crash."""
+        if self.selected_map in MAP_PATHS:
+            path = MAP_PATHS[self.selected_map]
+            if len(path) >= 2:
+                return path
+        return DEFAULT_PATH
 
     def start_game(self):
         """Sets up a new game with the chosen map and difficulty."""
+        # A fresh side for the player: no monsters, no defences (health and crystals are set just below)
+        self.player = Board(self)
         if self.selected_map < len(self.map_paths):
             self.game_map = load_image(self.map_paths[self.selected_map], (WIDTH, HEIGHT))
         else:
             self.game_map = load_image("", (WIDTH, HEIGHT))
         self.health = START_HEALTH
         self.crystals = DIFFICULTIES[self.selected_difficulty]["crystals"]
-        # Test waypoints - replace with the real path for each map later
-        waypoints = [(0, 360), (400, 360), (400, 150), (900, 150), (900, 550), (1280, 550)]
-        self.monster = TestMonster(waypoints)
-        self.state = "playing"
+        # Monsters follow the fixed path for the chosen map (from the entrance portal to the exit portal)
+        # (the corners are rounded off first so they turn smoothly). All the monsters on the map are kept
+        # in one list, so more can be added (like the test Boss) and they are all updated and drawn the same way.
+        self.path = smooth_path(self.get_map_path(), PATH_SMOOTHING)
+        self.game_over = False
+        self.monsters = []              # the monsters come in waves - the player starts the first one
+        self.waves = WaveManager(DIFFICULTIES[self.selected_difficulty]["multiplier"])
+        self.wave_was_running = False   # (so the wave income is paid at the moment a wave ends)
+        self.last_paid_wave = 0         # the last wave whose income has been paid (each wave pays only once)
+        self.income_message = ""        # e.g. "Wave 3 complete! +130 crystals"
+        self.income_message_timer = 0
+        self.speed_number = 0          # every new game starts at normal speed
+        # Glowing, swirling effects on the entrance and exit portals
+        self.portals = []
+        if self.selected_map in PORTALS:
+            for (centre_x, centre_y, width, height, kind) in PORTALS[self.selected_map]:
+                self.portals.append(PortalEffect(centre_x, centre_y, width, height, kind))
+        # Maps with a river or waterfall get flowing water
+        self.flowing_water = []
+        if self.selected_map in FLOWING_WATER:
+            for (mask_file, speed_x, speed_y, direction) in FLOWING_WATER[self.selected_map]:
+                self.flowing_water.append(FlowingWater(mask_file, speed_x, speed_y, direction))
+        # Maps with a toxic pond get animated bubbles
+        self.bubbles = []
+        if self.selected_map in POND_SPOTS:
+            for i in range(NUMBER_OF_BUBBLES):
+                self.bubbles.append(Bubble(i * 40, POND_SPOTS[self.selected_map], self.bubbles))
+        # Things that stand in front of the bubbles (like the palm tree on Map 2), if this map has any
+        self.map_front = None
+        front_path = os.path.join(FRONTS_DIR, "Map " + str(self.selected_map + 1) + " front.png")
+        if os.path.exists(front_path):
+            self.map_front = load_image(front_path, (WIDTH, HEIGHT))
+        # Building: nothing chosen or being dragged, the side menu open, and the "masks" (black-and-white
+        # maps) of where towers and path defences can go on this map
+        self.selected = None
+        self.dragging = None
+        self.menu_open = True
+        self.move_test_buttons()
+        self.make_masks()
+        # "vs AI": the AI gets its own side, starting with the same health and crystals, and an AIRival to build
+        # its towers and send monsters (how well it plays depends on the difficulty)
+        self.rival = None
+        self.ai = None
+        self.watching_ai = False
+        self.winner = None
+        self.rival_view = None
+        self.menu_page = "Build"
+        if self.selected_mode == "vs AI":
+            self.rival = Board(self)
+            self.rival.crystals = self.player.crystals
+            difficulty = DIFFICULTIES[self.selected_difficulty]
+            self.ai = AIRival(self, self.rival, TOWER_TYPES, METRE, difficulty["ai_think_gap"],
+                              difficulty["ai_choices"])
+        # Game feel, hero powers and stats back to the start, and the weather for this map
+        self.reset_extras()
+        self.shown_crystals = self.crystals
+        kinds = ["fireflies", "sand", "snow"]
+        counts = [28, 70, 110]
+        if self.selected_map < len(kinds):
+            for number in range(counts[self.selected_map]):
+                self.ambient.append(AmbientParticle(kinds[self.selected_map]))
+        self.change_screen("playing")
+
+    def next_speed(self):
+        """Testing only: goes to the next game speed (1x -> 2x -> 4x), then back to the start."""
+        self.speed_number = self.speed_number + 1
+        if self.speed_number >= len(GAME_SPEEDS):
+            self.speed_number = 0
+
+    def make_monster(self, name):
+        """Makes a new monster of one type (e.g. "Tank") at the entrance portal, with that type's
+        walking animations, stride, speed and health from MONSTER_TYPES. Returns the new monster."""
+        if name not in MONSTER_TYPES:
+            name = "Grunt"              # validation: unknown type -> Grunt, so it doesn't crash
+        details = MONSTER_TYPES[name]
+        stride = details["stride"] * get_monster_height(name)
+        slam_animations = None
+        if details["slams"]:
+            slam_animations = self.slam_animations[name]
+        return Monster(self.path, self.monster_animations[name], stride, details["speed"],
+                             details["health"], details["size"], details["fly_height"], name, slam_animations)
+
+    # ----- The player's side (properties) -----
+    # The player's monsters, health, crystals and defences are kept on the player's Board (self.player).
+    # These "properties" pass them through: reading self.health gives self.player.health, and setting
+    # self.health sets self.player.health - so the rest of the game can just say self.health.
+    @property
+    def monsters(self):
+        return self.player.monsters
+
+    @monsters.setter
+    def monsters(self, value):
+        self.player.monsters = value
+
+    @property
+    def health(self):
+        return self.player.health
+
+    @health.setter
+    def health(self, value):
+        self.player.health = value
+
+    @property
+    def crystals(self):
+        return self.player.crystals
+
+    @crystals.setter
+    def crystals(self, value):
+        self.player.crystals = value
+
+    @property
+    def game_over(self):
+        return self.player.game_over
+
+    @game_over.setter
+    def game_over(self, value):
+        self.player.game_over = value
+
+    @property
+    def towers(self):
+        return self.player.towers
+
+    @towers.setter
+    def towers(self, value):
+        self.player.towers = value
+
+    @property
+    def spikes(self):
+        return self.player.spikes
+
+    @spikes.setter
+    def spikes(self, value):
+        self.player.spikes = value
+
+    @property
+    def barriers(self):
+        return self.player.barriers
+
+    @barriers.setter
+    def barriers(self, value):
+        self.player.barriers = value
+
+    @property
+    def effects(self):
+        return self.player.effects
+
+    @property
+    def removed_defeated(self):
+        return self.player.defeated
+
+    # ----- Building defences -----
+    def load_tower_pictures(self):
+        for name in ["Standard", "Splash", "Slowing", "Poison"]:
+            file_start = os.path.join(PARTS_DIR, name.lower())
+            gun = load_image(file_start + "_gun.png")
+            box = gun.get_bounding_rect()
+            self.tower_pictures[name] = {
+                "base": load_image(file_start + "_base.png"),
+                "gun": gun,
+                "gun_firing": load_image(file_start + "_gun_firing.png"),
+                "base_offset": 0,               # base is drawn centred on the tower
+                "pivot_offset": -2,             # the gun turns just above the middle of the base
+                "barrel_length": gun.get_height() // 2 - box.top,
+            }
+        # Sniper: the watchtower and the rifle are separate pictures, so only the rifle turns
+        rifle = load_image(os.path.join(PARTS_DIR, "sniper_rifle.png"))
+        shadow = pygame.Surface((70, 22), pygame.SRCALPHA)
+        pygame.draw.ellipse(shadow, (0, 0, 0, 90), (0, 0, 70, 22))
+        self.tower_pictures["Sniper"] = {
+            "tower": load_image(os.path.join(PARTS_DIR, "sniper_tower.png")),
+            "rifle_right": rifle,                                   # pointing right
+            "rifle_left": pygame.transform.flip(rifle, True, False),   # mirrored, pointing left
+            "shadow": shadow,
+            "pivot_offset": -SNIPER_RIFLE_HEIGHT,                   # the rifle turns high up on the tower
+            "barrel_length": SNIPER_BARREL_LENGTH,
+        }
+        strip = load_image(os.path.join(PARTS_DIR, "support_frames.png"))
+        frame_width = strip.get_width() // 4
+        frames = []
+        for i in range(4):
+            frames.append(strip.subsurface(pygame.Rect(i * frame_width, 0, frame_width, strip.get_height())))
+        self.tower_pictures["Support"] = {"frames": frames}
+        self.tower_pictures["Spikes"] = {"picture": load_image(os.path.join(PARTS_DIR, "spikes.png"))}
+        barrier_pictures = []
+        for i in range(4):
+            barrier_pictures.append(load_image(os.path.join(PARTS_DIR, "barrier_" + str(i) + ".png")))
+        self.tower_pictures["Barrier"] = {"pictures": barrier_pictures}
+
+    def make_icons(self):
+        """Small pictures for the menu and for dragging (guns pointing up)."""
+        for name in ["Standard", "Splash", "Slowing", "Poison"]:
+            pictures = self.tower_pictures[name]
+            icon = pygame.Surface((100, 110), pygame.SRCALPHA)
+            base = pictures["base"]
+            icon.blit(base, base.get_rect(center=(50, 75 + pictures["base_offset"])))
+            gun = pictures["gun"]
+            icon.blit(gun, gun.get_rect(center=(50, 75 + pictures["pivot_offset"])))
+            self.icons[name] = icon.subsurface(icon.get_bounding_rect()).copy()
+        # Sniper icon: the watchtower with its rifle pointing right
+        sniper = self.tower_pictures["Sniper"]
+        icon = pygame.Surface((140, 160), pygame.SRCALPHA)
+        icon.blit(sniper["tower"], (70 - SNIPER_GROUND_X, 140 - SNIPER_GROUND_Y))
+        rifle = sniper["rifle_right"]
+        icon.blit(rifle, rifle.get_rect(center=(70, 140 - SNIPER_RIFLE_HEIGHT)))
+        self.icons["Sniper"] = icon.subsurface(icon.get_bounding_rect()).copy()
+        self.icons["Support"] = self.tower_pictures["Support"]["frames"][0]
+        self.icons["Spikes"] = self.tower_pictures["Spikes"]["picture"]
+        self.icons["Barrier"] = self.tower_pictures["Barrier"]["pictures"][0]
+        # Smaller copies for the menu cards, made once here instead of every frame
+        self.card_icons = {}
+        for name in MENU_ORDER:
+            self.card_icons[name] = fit_picture(self.icons[name], 70, 78)
+
+    def make_stamp(self, radius):
+        stamp = pygame.Surface((radius * 2, radius * 2), pygame.SRCALPHA)
+        pygame.draw.circle(stamp, WHITE, (radius, radius), radius)
+        return pygame.mask.from_surface(stamp)
+
+    def move_test_buttons(self):
+        """The speed button sits in the bottom right corner like in main.py (with the wave button just left
+        of it), but they move left of the side menu while it is open, so they don't cover it.
+        (The spawn buttons are bottom left, so they stay put.)"""
+        if self.menu_open:
+            right_edge = WIDTH - MENU_WIDTH - 14
+        else:
+            right_edge = WIDTH - 14
+        self.speed_button.rect.right = right_edge
+        self.wave_button.rect.right = self.speed_button.rect.left - 14
+
+    def make_path_mask(self, width):
+        """A mask of a line 'width' pixels wide along the monsters' path."""
+        drawing = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        for i in range(len(self.path) - 1):
+            pygame.draw.line(drawing, WHITE, self.path[i], self.path[i + 1], width)
+        for point in self.path:
+            pygame.draw.circle(drawing, WHITE, point, width // 2)      # rounds off the corners
+        return pygame.mask.from_surface(drawing)
+
+    def make_masks(self):
+        """Masks (black-and-white maps) of where towers can go (the ground) and where
+        spikes and barriers can go (the path)."""
+        # The path comes from the waypoints, so it is exactly where the monsters walk
+        self.path_mask = self.make_path_mask(PATH_WIDTH)
+
+        # The ground: blur the map first, so small details like grass tufts don't count,
+        # then keep every pixel close to one of this map's ground colours
+        small = pygame.transform.smoothscale(self.game_map, (WIDTH // 8, HEIGHT // 8))
+        blurred = pygame.transform.smoothscale(small, (WIDTH, HEIGHT))
+        if self.selected_map in GROUND_COLOURS:
+            self.ground_mask = pygame.mask.Mask((WIDTH, HEIGHT))
+            for (colour, tolerance) in GROUND_COLOURS[self.selected_map]:
+                self.ground_mask.draw(pygame.mask.from_threshold(blurred, colour, tolerance), (0, 0))
+        else:
+            self.ground_mask = pygame.mask.Mask((WIDTH, HEIGHT), fill=True)    # unknown map: anywhere
+
+        # The strip of ground right next to the path is in the path's shadow (darker), so it doesn't match the
+        # ground colours - it always counts as ground, so towers can be built right up against the path
+        side_ring = self.make_path_mask(PATH_WIDTH + PATH_SIDE_RING * 2)
+        self.ground_mask.draw(side_ring, (0, 0))
+        # Towers can't go on (or right next to) the path...
+        self.ground_mask.erase(self.make_path_mask(PATH_WIDTH + PATH_CLEARANCE * 2), (0, 0))
+        # ...in the water (uses the same water shapes as the flowing water in main.py). The shape is
+        # rubbed out a few times, moved slightly each time, so towers also keep back from the water's edge...
+        for water in self.flowing_water:
+            water_mask = pygame.mask.from_surface(water.mask)
+            for dx in [-WATER_CLEARANCE, 0, WATER_CLEARANCE]:
+                for dy in [-WATER_CLEARANCE, 0, WATER_CLEARANCE]:
+                    self.ground_mask.erase(water_mask, (water.area.x + dx, water.area.y + dy))
+        # ...or in a portal
+        if self.selected_map in PORTALS:
+            for (centre_x, centre_y, width, height, kind) in PORTALS[self.selected_map]:
+                area = pygame.Rect(0, 0, width + PORTAL_CLEARANCE * 2, height + PORTAL_CLEARANCE * 2)
+                area.center = (centre_x, centre_y)
+                self.ground_mask.erase(pygame.mask.Mask(area.size, fill=True), area.topleft)
+
+    def get_menu_rect(self):
+        return pygame.Rect(WIDTH - MENU_WIDTH, HUD_HEIGHT, MENU_WIDTH, HEIGHT - HUD_HEIGHT)
+
+    def get_tab_rect(self):
+        """The small tab that opens and closes the menu."""
+        if self.menu_open:
+            return pygame.Rect(WIDTH - MENU_WIDTH - 30, HUD_HEIGHT + 20, 30, 70)
+        else:
+            return pygame.Rect(WIDTH - 30, HUD_HEIGHT + 20, 30, 70)
+
+    def get_card_rect(self, number):
+        """The box for defence number 0-7 in the menu (2 columns, 4 rows)."""
+        column = number % 2
+        row = number // 2
+        x = WIDTH - MENU_WIDTH + 8 + column * 86
+        y = HUD_HEIGHT + 45 + row * 152
+        return pygame.Rect(x, y, 80, 144)
+
+    def can_place(self, name, x, y, board=None):
+        """Checks if a defence is allowed with its middle at (x, y).
+        board: whose side it's for - None means the player's (then the menu and buttons on the screen are in
+        the way too). The AI rival passes its own Board: only the map and its own defences matter for it."""
+        for_player = board is None
+        if for_player:
+            board = self.player
+        if TOWER_TYPES[name]["placed_on"] == "path":
+            radius = PATH_RADIUS
+        else:
+            radius = BASE_RADIUS
+
+        # Not on the top bar, not off the screen, not on the menu or its tab
+        if y - 50 < HUD_HEIGHT:
+            return False
+        if name == "Sniper" and y - SNIPER_GROUND_Y < HUD_HEIGHT:
+            return False                # the Sniper's watchtower is tall, keep it below the top bar
+        if x - radius < 0 or x + radius > WIDTH or y + radius > HEIGHT:
+            return False
+        area = pygame.Rect(x - radius, y - radius, radius * 2, radius * 2)
+        if for_player and self.is_under_buttons(area):
+            return False
+
+        # Not touching anything already placed (on this side)
+        for tower in board.towers:
+            if distance_between(x, y, tower.x, tower.y) < BASE_RADIUS + radius:
+                return False
+        for thing in board.spikes + board.barriers:
+            if distance_between(x, y, thing.x, thing.y) < PATH_RADIUS + radius:
+                return False
+
+        # Towers go on the ground (not path, trees, water, rocks); spikes and barriers go ON the path
+        if TOWER_TYPES[name]["placed_on"] == "path":
+            on_path = self.path_mask.overlap_area(self.path_stamp, (x - radius, y - radius))
+            return on_path >= self.path_stamp.count() * 0.85
+        else:
+            on_ground = self.ground_mask.overlap_area(self.base_mask, (x - radius, y - radius))
+            return on_ground >= self.base_mask.count() * 0.95
+
+    def is_under_buttons(self, area):
+        """True if the area is under the side menu, its tab, a button or the view of the AI's side
+        (the player can't build there)."""
+        if self.rival is not None and area.colliderect(pygame.Rect(RIVAL_VIEW)):
+            return True                 # not under the view of the AI's side
+        if self.menu_open and area.colliderect(self.get_menu_rect()):
+            return True
+        if area.colliderect(self.get_tab_rect()):
+            return True
+        if area.colliderect(self.wave_button.rect):
+            return True                 # not under the "Start Wave" button
+        if area.colliderect(self.speed_button.rect):
+            return True                 # or the fast forward button
+        if TEST_BUTTONS:
+            # Not under any of the testing buttons (dev_mode.py only)
+            for monster_name in self.spawn_buttons:
+                if area.colliderect(self.spawn_buttons[monster_name].rect):
+                    return True
+        if area.colliderect(self.get_ability_area()):
+            return True                 # not under the hero power buttons
+        preview = self.get_preview_rect()
+        if preview is not None and area.colliderect(preview):
+            return True                 # or the next-wave panel
+        return False
+
+    def turn_barrier(self):
+        if self.dragging == "Barrier":
+            self.barrier_direction = (self.barrier_direction + 1) % 4
+
+    def handle_build_click(self, pos):
+        # 1. The tab opens / closes the menu
+        if self.get_tab_rect().collidepoint(pos):
+            self.menu_open = not self.menu_open
+            self.move_test_buttons()
+            return
+
+        # 2. Pick up a defence from the menu (only if you can afford it)
+        if self.menu_open:
+            for number in range(len(MENU_ORDER)):
+                name = MENU_ORDER[number]
+                if self.get_card_rect(number).collidepoint(pos):
+                    if self.crystals >= TOWER_TYPES[name]["cost"]:
+                        self.dragging = name
+                        self.selected = None
+                    return
+            if self.get_menu_rect().collidepoint(pos):
+                return
+
+        # 3. Click something placed to show its range / info, click anywhere else to hide it
+        self.selected = None
+        for tower in self.towers:
+            if tower.is_clicked(pos):
+                self.selected = tower
+        for thing in self.spikes + self.barriers:
+            if distance_between(pos[0], pos[1], thing.x, thing.y) <= PATH_RADIUS + 10:
+                self.selected = thing
+
+    def drop(self, pos):
+        name = self.dragging
+        self.dragging = None
+        x = pos[0]
+        y = pos[1]
+        if not self.can_place(name, x, y):
+            # Can't go there: the drop is cancelled ("nope" unless it was just let go of over the menu)
+            if not self.get_menu_rect().collidepoint(pos):
+                self.play_sound("nope")
+            return
+        new_thing = self.player.place(name, x, y, self.barrier_direction)      # build it on the player's side
+        self.selected = new_thing               # show its range / info straight away
+        # A thump, a puff of dust and a ring
+        self.player.burst(x, y + 10, [(170, 150, 120), (120, 105, 85), (210, 200, 180)], 18, 4, 5, 25, 0.15)
+        self.player.rings.append(Ring(x, y, 46, WHITE, 18))
+        self.play_sound("place")
+
+    def click_spawn_buttons(self, event):
+        """Testing only: same as main.py, but in "vs AI" the monster is added to the AI's side as well."""
+        for name in self.spawn_buttons:
+            if self.spawn_buttons[name].is_clicked(event):
+                self.player.monsters.append(self.make_monster(name))
+                if self.rival is not None:
+                    self.rival.monsters.append(self.make_monster(name))
+                return True
+        return False
+
+    def change_screen(self, new_state):
+        """Moves to another screen (e.g. "map_select") with a smooth fade instead of a sudden jump.
+        It keeps a picture of the screen as it looks now, and draw() fades that picture out over the new screen."""
+        self.old_screen = self.screen.copy()
+        self.state = new_state
+        self.screen_fade_left = SCREEN_FADE_FRAMES
+
+    def draw_screen_fade(self):
+        """Draws the old screen on top of the new one, getting more see-through each frame.
+        It starts and ends slowly, so the change feels smooth."""
+        amount = self.screen_fade_left / SCREEN_FADE_FRAMES     # 1 = all old screen, 0 = all new screen
+        amount = amount * amount * (3 - 2 * amount)              # starts slowly and ends slowly
+        self.old_screen.set_alpha(int(255 * amount))
+        self.screen.blit(self.old_screen, (0, 0))
 
     def update(self):
+        if self.screen_fade_left > 0:
+            self.screen_fade_left = self.screen_fade_left - 1
         if self.state == "loading":
-            self.loading_progress += 1
-            if self.loading_progress >= 100:
+            # The bar fills based on how many frames have passed, so it matches the logo's timing
+            self.loading_frame = self.loading_frame + 1
+            self.loading_progress = int(self.loading_frame * 100 / LOADING_FRAMES)
+            if self.loading_frame >= LOADING_FRAMES:
+                self.loading_progress = 100
+                self.state = "fading"
+        elif self.state == "fading":
+            self.fade_frame = self.fade_frame + 1
+            if self.fade_frame >= FADE_FRAMES:
                 self.state = "menu"
+        elif self.state == "night_falling":
+            self.transition_frame = self.transition_frame + 1
+            if self.transition_frame >= NIGHT_FRAMES + MENU_APPEAR_FRAMES:
+                self.state = "main_menu"
         elif self.state == "playing":
-            self.monster.update()
+            # The game is paused while the settings panel or the "are you sure" pop-up is open (or P was
+            # pressed), and stops when it is game over
+            if self.paused and not self.is_finished():
+                self.update_music()
+                return
+            if not self.show_settings and not self.show_quit_popup and not self.is_finished():
+                # At 2x speed everything is updated twice each frame, at 4x four times, and so on
+                # (so the game runs faster but everything still moves exactly the same way)
+                for step in range(GAME_SPEEDS[self.speed_number]):
+                    self.update_one_step()
+                    self.check_wave_over()
+            if self.income_message_timer > 0:
+                self.income_message_timer = self.income_message_timer - 1
+            self.update_extras()
+        elif self.state == "towers_info":
+            self.almanac_timer = self.almanac_timer + 1          # (the Almanac's monsters walk on the spot)
+        self.update_music()
+
+    def check_wave_over(self):
+        """Pays the wave income at the moment a wave ends (it was running last frame and isn't now).
+        It is checked after everything has moved, so in "vs AI" both sides have finished the wave."""
+        running = self.wave_is_running()
+        if self.wave_was_running and not running and not self.is_finished():
+            # Only once for each real wave (not again if, say, sent monsters are cleared between waves)
+            if self.waves.wave_number > self.last_paid_wave:
+                self.last_paid_wave = self.waves.wave_number
+                self.pay_wave_income()
+        self.wave_was_running = running
+
+    def get_wave_income(self):
+        """Crystals paid at the end of the current wave: WAVE_INCOME_BASE + WAVE_INCOME_GROWTH x the wave number."""
+        return WAVE_INCOME_BASE + WAVE_INCOME_GROWTH * self.waves.wave_number
+
+    def get_boards(self):
+        """Both sides in "vs AI" (so both get the wave income), just the player's in Solo."""
+        if self.rival is not None:
+            return [self.player, self.rival]
+        return [self.player]
+
+    def pay_wave_income(self):
+        """Every side gets the wave income (plus any extra income it has earned - see Board.income)."""
+        amount = self.get_wave_income()
+        for board in self.get_boards():
+            board.crystals = board.crystals + amount + board.income
+        self.income_message = ("Wave " + str(self.waves.wave_number) + " complete! +" +
+                               str(amount + self.player.income) + " crystals")
+        self.income_message_timer = INCOME_MESSAGE_FRAMES
+
+    def update_one_step(self):
+        """Moves the whole game on by one frame: map effects, waves, and the player's side
+        (monsters, towers, spikes and barriers - see Board.update_one_step)."""
+        self.update_map_effects()               # water, portals and bubbles
+        self.update_waves()                     # the next monster of the wave comes out (on both sides)
+        self.player.update_one_step()
+        if self.rival is not None:
+            self.rival.update_one_step()        # "vs AI": the AI's side plays out exactly the same way,
+            self.ai.update()                    # the AI decides whether to build or send something,
+            self.check_winner()                 # and the game checks if someone has won
+
+    def choose_target(self, tower):
+        """Which monster one of the player's towers should shoot (see Board.choose_target)."""
+        return self.player.choose_target(tower)
+
+    def update_waves(self):
+        """The next monster of the wave comes out - on the player's side, and (in "vs AI") the same monster on
+        the AI's side too, so both face exactly the same waves. """
+        name = self.waves.update()
+        if name is not None:
+            self.player.monsters.append(self.make_monster(name))
+            if self.rival is not None:
+                self.rival.monsters.append(self.make_monster(name))
+
+    def wave_is_running(self):
+        """True while monsters of the current wave are still coming out, or still on the map.
+        In "vs AI" a wave is only over when it has finished on BOTH sides (so the next one starts for both)."""
+        if self.waves.is_spawning() or len(self.monsters) > 0:
+            return True
+        return self.rival is not None and len(self.rival.monsters) > 0
+
+    def can_start_wave(self):
+        """The next wave can only be started when the last one is over, there are waves left
+        and the game isn't over."""
+        return not self.wave_is_running() and self.waves.has_more_waves() and not self.game_over
+
+    def start_wave(self):
+        """Starts the next wave in WAVES (the Start Wave / Next Wave button, or Space). If the countdown was
+        running, the player gets bonus crystals for every second that was left (calling the wave early)."""
+        if self.next_wave_timer is not None and self.next_wave_timer > 0:
+            seconds_left = math.ceil(self.next_wave_timer / FPS)
+            bonus = seconds_left * EARLY_BONUS_PER_SECOND
+            self.player.crystals = self.player.crystals + bonus
+            self.stats["crystals_earned"] = self.stats["crystals_earned"] + bonus
+            self.messages.append(FloatingText(self.wave_button.rect.centerx, self.wave_button.rect.y - 60,
+                                              "Early bonus +" + str(bonus), YELLOW, 28, 80))
+            self.unlock("early_bird")
+        self.next_wave_timer = None
+        self.waves.start_next_wave()
+        self.wave_start_health = self.player.health
+        self.banner_frame = 0
+        self.play_sound("wave")
+
+    def skip_to_next_wave(self):
+        """Testing only (N key): clears the map and starts the next wave straight away.
+        Validation: does nothing after the last wave."""
+        if not self.waves.has_more_waves():
+            return
+        if self.rival is not None:
+            self.rival.monsters = []
+        self.monsters = []
+        self.waves.queue = []
+        self.start_wave()
+
+    def remove_finished_monsters(self):
+        """Monsters that walked into the exit portal are removed and hurt the player (see Board).
+        Returns the list of monsters that got through."""
+        return self.player.remove_finished_monsters()
+
+    def update_map_effects(self):
+        """Moves the flowing water, the portal sparks and the pond bubbles on by one frame.
+        (Kept in its own method so it can be used on its own.)"""
+        for water in self.flowing_water:
+            water.update()
+        for portal in self.portals:
+            portal.update()
+        for bubble in self.bubbles:
+            bubble.update(self.bubbles)
 
     # ----- Drawing each screen -----
     def draw(self):
         if self.state == "loading":
             self.draw_loading()
+        elif self.state == "fading":
+            self.draw_fade()
         elif self.state == "menu":
             self.draw_menu()
+        elif self.state == "night_falling":
+            self.draw_night_falling()
+        elif self.state == "main_menu":
+            self.draw_main_menu()
+        elif self.state == "towers_info":
+            self.draw_coming_soon("Towers & Monsters")
+        elif self.state == "store":
+            self.draw_coming_soon("Store")
         elif self.state == "map_select":
             self.draw_map_select()
         elif self.state == "playing":
             self.draw_game()
 
+        # Just after changing screen, the old screen fades out over the new one
+        if self.screen_fade_left > 0:
+            self.draw_screen_fade()
+
+        if self.show_settings:
+            self.draw_settings()
+        if self.show_help:
+            self.draw_help()
+
+        # The pop-up is drawn last so it appears on top of everything
+        if self.show_quit_popup:
+            self.draw_quit_popup()
+
+    def get_title_x(self):
+        """Works out where the logo is: slides in from the left, waits in the middle,
+        then slides out to the right, finishing exactly when the bar reaches 100%."""
+        off_left = 0 - self.title_img.get_width() // 2         # just off the left edge
+        middle = WIDTH // 2
+        off_right = WIDTH + self.title_img.get_width() // 2    # just off the right edge
+        slide_out_start = LOADING_FRAMES - SLIDE_FRAMES
+
+        if self.loading_frame < SLIDE_FRAMES:
+            # Sliding in: t goes from 0 to 1
+            t = self.loading_frame / SLIDE_FRAMES
+            t = 1 - (1 - t) * (1 - t)         # slows down as it reaches the middle
+            return off_left + (middle - off_left) * t
+        elif self.loading_frame < slide_out_start:
+            # Waiting in the middle
+            return middle
+        else:
+            # Sliding out: t goes from 0 to 1
+            t = (self.loading_frame - slide_out_start) / SLIDE_FRAMES
+            t = t * t                         # speeds up as it leaves
+            return middle + (off_right - middle) * t
+
     def draw_loading(self):
-        self.screen.fill(DARK_GREEN)
-        draw_text(self.screen, "Loading...", 60, WHITE, (WIDTH // 2, 300))
-        pygame.draw.rect(self.screen, WHITE, (340, 360, 600, 40), 3)
-        pygame.draw.rect(self.screen, GREEN, (343, 363, int(594 * self.loading_progress / 100), 34))
-        draw_text(self.screen, f"{self.loading_progress}%", 40, WHITE, (WIDTH // 2, 440))
+        """Black background, the sliding Monster Mayhem logo, white text and a white loading bar."""
+        self.screen.fill(BLACK)
+        logo_x = self.get_title_x()
+        self.screen.blit(self.title_img, self.title_img.get_rect(center=(logo_x, 250)))
+        # Text and bar moved down to make room for the logo
+        draw_text(self.screen, "Loading...", 60, WHITE, (WIDTH // 2, 460))
+        pygame.draw.rect(self.screen, WHITE, (340, 500, 600, 40), 3)
+        pygame.draw.rect(self.screen, WHITE, (343, 503, int(594 * self.loading_progress / 100), 34))
+        draw_text(self.screen, f"{self.loading_progress}%", 40, WHITE, (WIDTH // 2, 580))
+
+    def draw_fade(self):
+        """Fades in two steps, using a black sheet over the screen (255 = solid black, 0 = invisible)."""
+        if self.fade_frame < TEXT_FADE_FRAMES:
+            # Step 1: the loading text and bar fade out, leaving just black
+            self.draw_loading()
+            darkness = int(255 * self.fade_frame / TEXT_FADE_FRAMES)
+        else:
+            # Step 2: the black fades away to show the title screen
+            self.draw_menu()
+            frames_into_step = self.fade_frame - TEXT_FADE_FRAMES
+            darkness = 255 - int(255 * frames_into_step / (FADE_FRAMES - TEXT_FADE_FRAMES))
+
+        black_sheet = pygame.Surface((WIDTH, HEIGHT))
+        black_sheet.fill(BLACK)
+        black_sheet.set_alpha(darkness)
+        self.screen.blit(black_sheet, (0, 0))
 
     def draw_menu(self):
-        self.screen.fill(DARK_GREEN)
-        draw_text(self.screen, "Welcome to...", 50, WHITE, (WIDTH // 2, 150))
-        draw_text(self.screen, "Monster Mayhem TD", 100, YELLOW, (WIDTH // 2, 230))
-        self.play_button.draw(self.screen)
-        self.quit_button.draw(self.screen)
+        """Title screen: Welcome to... / title / PLAY."""
+        self.screen.blit(self.background, (0, 0))
+        # Welcome and title are close together so they read as one heading
+        self.screen.blit(self.welcome_img, self.welcome_img.get_rect(center=(WIDTH // 2, 159)))
+        self.screen.blit(self.title_img, self.title_img.get_rect(center=(WIDTH // 2, 294)))
+        # PLAY only grows when the mouse is on it AND the quit pop-up isn't covering it
+        self.play_button.draw(self.screen, can_hover=not self.show_quit_popup)
+
+    def draw_night_falling(self):
+        """Transition after clicking PLAY. Both backgrounds are the same scene, so fading from one
+        to the other looks like night falling over it: the sky darkens, the blood moon glows in,
+        and the graves and fog appear. Then the main menu appears out of the dark."""
+        if self.transition_frame < NIGHT_FRAMES:
+            # Step 1: like a real sunset - first the day gets darker, then the moon and graves come out
+            amount = self.transition_frame / NIGHT_FRAMES          # goes from 0 to 1
+            amount = amount * amount * (3 - 2 * amount)             # starts slowly and ends slowly
+            self.draw_menu()
+
+            # The day scene gets darker (a black sheet that gets less see-through)
+            dark_sheet = pygame.Surface((WIDTH, HEIGHT))
+            dark_sheet.fill(BLACK)
+            dark_sheet.set_alpha(int(170 * amount))
+            self.screen.blit(dark_sheet, (0, 0))
+
+            # The night scene appears over it - "amount * amount" makes it come in later than the darkness
+            self.menu_background.set_alpha(int(255 * amount * amount))
+            self.screen.blit(self.menu_background, (0, 0))
+            self.menu_background.set_alpha(255)                    # put it back to solid
+        else:
+            # Step 2: the main menu, with the night scene on top getting more see-through,
+            # so the title and buttons appear out of the dark
+            frames_into_step = self.transition_frame - NIGHT_FRAMES
+            amount = frames_into_step / MENU_APPEAR_FRAMES         # goes from 0 to 1
+            self.draw_main_menu()
+            self.menu_background.set_alpha(255 - int(255 * amount))
+            self.screen.blit(self.menu_background, (0, 0))
+            self.menu_background.set_alpha(255)
+
+    def draw_main_menu(self):
+        """Main menu: small title + 4 staggered buttons, on the blood moon background."""
+        self.screen.blit(self.menu_background, (0, 0))
+        self.screen.blit(self.small_title_img, self.small_title_img.get_rect(center=(WIDTH // 2, 160)))
+        # Buttons only react to the mouse when the quit pop-up or settings aren't covering them
+        can_hover = not self.show_quit_popup and not self.show_settings
+        self.battle_button.draw(self.screen, can_hover=can_hover)
+        self.towers_button.draw(self.screen, can_hover=can_hover)
+        self.store_button.draw(self.screen, can_hover=can_hover)
+        self.quit_button.draw(self.screen, can_hover=can_hover)
+        self.settings_button.draw(self.screen, can_hover=can_hover)
+        # How many achievements have been unlocked (saved between games)
+        trophy = pygame.transform.scale(self.trophy_icon, (28, 28))
+        self.screen.blit(trophy, trophy.get_rect(center=(WIDTH - 200, HEIGHT - 30)))
+        count = str(len(self.save_data["achievements"])) + "/" + str(len(ACHIEVEMENTS)) + " achievements"
+        draw_pixel_text(self.screen, count, 22, YELLOW, (WIDTH - 100, HEIGHT - 30))
+
+    def draw_coming_soon(self, title):
+        """Towers & Monsters opens the Almanac. The Store is still a "coming soon" screen."""
+        if title == "Towers & Monsters":
+            self.draw_almanac()
+            return
+        self.screen.blit(self.menu_background, (0, 0))
+        draw_text(self.screen, title, 80, WHITE, (WIDTH // 2, 250))
+        draw_text(self.screen, "Coming soon", 50, YELLOW, (WIDTH // 2, 340))
+        can_hover = not self.show_quit_popup
+        self.back_button.draw(self.screen, can_hover=can_hover)
+
+    def draw_quit_popup(self):
+        """Darkens the screen and shows Are you sure? with Yes / No."""
+        overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 150))
+        self.screen.blit(overlay, (0, 0))
+        pygame.draw.rect(self.screen, DARK_GREY, self.popup_rect, border_radius=16)
+        pygame.draw.rect(self.screen, WHITE, self.popup_rect, 4, border_radius=16)
+        draw_text(self.screen, "Are you sure you want to leave?", 40, WHITE, (WIDTH // 2, HEIGHT // 2 - 55))
+        if self.state == "playing":
+            draw_text(self.screen, "You will lose this game's progress", 30, YELLOW, (WIDTH // 2, HEIGHT // 2 - 20))
+        self.yes_button.draw(self.screen)
+        self.no_button.draw(self.screen)
+
+    def draw_settings(self):
+        """Darkens the screen and shows the settings panel with a label next to each option."""
+        overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 150))
+        self.screen.blit(overlay, (0, 0))
+        pygame.draw.rect(self.screen, DARK_GREY, self.settings_rect, border_radius=16)
+        pygame.draw.rect(self.screen, WHITE, self.settings_rect, 4, border_radius=16)
+        draw_text(self.screen, "Settings", 52, WHITE, (WIDTH // 2, self.settings_rect.y + 40))
+
+        # Sound: show whichever button matches the current setting
+        if self.sound_on:
+            sound_button = self.sound_on_button
+        else:
+            sound_button = self.sound_off_button
+        # Music: the same, the "off" picture has a line across it
+        if self.music_on:
+            music_button = self.music_on_button
+        else:
+            music_button = self.music_off_button
+
+        buttons_to_draw = [sound_button, music_button, self.help_button]
+
+        # The settings buttons don't react to the mouse while the help panel covers them
+        can_hover = not self.show_help
+
+        # Each option: the icon, with its name written to the right of it
+        label_font = pygame.font.Font(None, 40)
+        for button in buttons_to_draw:
+            button.draw(self.screen, can_hover=can_hover)
+            label = label_font.render(button.text, True, WHITE)
+            self.screen.blit(label, (button.rect.right + 20, button.rect.centery - label.get_height() // 2))
+
+        self.close_settings_button.draw(self.screen, can_hover=can_hover)
+        self.save_button.draw(self.screen, can_hover=can_hover)
+        label = label_font.render(self.save_button.text, True, WHITE)
+        self.screen.blit(label, (self.save_button.rect.right + 15, self.save_button.rect.centery - label.get_height() // 2))
+
+        if self.state == "playing":
+            draw_text(self.screen, "Game paused", 32, YELLOW, (WIDTH // 2, self.settings_rect.bottom + 30))
+
+    def draw_help(self):
+        """A small panel on top of the settings. The real help will be added later."""
+        overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 120))
+        self.screen.blit(overlay, (0, 0))
+        pygame.draw.rect(self.screen, DARK_GREY, self.help_rect, border_radius=16)
+        pygame.draw.rect(self.screen, WHITE, self.help_rect, 4, border_radius=16)
+        draw_text(self.screen, "Help", 52, WHITE, (WIDTH // 2, self.help_rect.y + 40))
+        draw_text(self.screen, "Coming soon!", 44, YELLOW, (WIDTH // 2, self.help_rect.y + 115))
+        draw_text(self.screen, "Press X or Esc to go back", 26, (180, 180, 180), (WIDTH // 2, self.help_rect.y + 175))
+        self.help_close_button.draw(self.screen)
 
     def draw_map_select(self):
-        self.screen.fill(DARK_GREY)
-        draw_text(self.screen, "Choose a map and difficulty", 60, WHITE, (WIDTH // 2, 80))
-        for i, box in enumerate(self.map_boxes):
+        # Same blood moon background as the main menu, made darker
+        self.screen.blit(self.menu_background, (0, 0))
+        self.screen.blit(self.dark_shade, (0, 0))
+        self.screen.blit(self.choose_map_heading, self.choose_map_heading.get_rect(center=(WIDTH // 2, 58)))
+        can_hover = not self.show_quit_popup
+        for i in range(len(self.map_boxes)):
+            box = self.map_boxes[i]
+            if i == self.selected_map:
+                box = box.move(0, -6)                                     # the chosen card lifts up a little
+                self.screen.blit(self.card_glow, (box.x - 10, box.y - 10))
+            # Map picture goes inside the frame's hole (or a grey box if there isn't a picture)
+            picture_area = pygame.Rect(box.x + 12, box.y + 12, 336, 188)
             if i < len(self.map_previews):
-                self.screen.blit(self.map_previews[i], box)
+                self.screen.blit(self.map_previews[i], picture_area)
             else:
-                pygame.draw.rect(self.screen, GREY, box)
-                draw_text(self.screen, f"Map {i + 1}", 40, WHITE, box.center)
-            border = YELLOW if i == self.selected_map else WHITE
-            pygame.draw.rect(self.screen, border, box, 5 if i == self.selected_map else 2)
+                pygame.draw.rect(self.screen, GREY, picture_area)
+            # Gold frame = chosen, lighter frame = mouse is over it, otherwise the normal frame
+            if i == self.selected_map:
+                self.screen.blit(self.card_frame_selected, box)
+                name = self.map_names_selected[i]
+            elif can_hover and box.collidepoint(get_mouse_position()):
+                self.screen.blit(self.card_frame_hover, box)
+                name = self.map_names[i]
+            else:
+                self.screen.blit(self.card_frame, box)
+                name = self.map_names[i]
+            self.screen.blit(name, name.get_rect(center=(box.centerx, box.y + 228)))     # on the name plate
+
+        self.screen.blit(self.difficulty_heading, self.difficulty_heading.get_rect(center=(WIDTH // 2, 404)))
         for button in self.difficulty_buttons:
-            button.draw(self.screen, selected=(button.text == self.selected_difficulty))
-        self.back_button.draw(self.screen)
-        self.start_button.draw(self.screen)
+            if button.text == self.selected_difficulty:
+                button.draw(self.screen, selected=True, can_hover=can_hover)
+            else:
+                button.draw(self.screen, selected=False, can_hover=can_hover)
+        draw_outlined_text(self.screen, DIFFICULTY_DESCRIPTIONS[self.selected_difficulty], 32, WHITE, (WIDTH // 2, 538))
+        if self.offers_modes:
+            for button in self.mode_buttons:
+                button.draw(self.screen, selected=(button.text == self.selected_mode), can_hover=can_hover)
+        self.back_button.draw(self.screen, can_hover=can_hover)
+        self.start_button.draw(self.screen, can_hover=can_hover)
+
+    def draw_map(self):
+        """Draws the map with its moving parts: flowing water, portals, pond bubbles and the front layer.
+        (Kept in its own method so it can be used on its own.)"""
+        self.screen.blit(self.game_map, (0, 0))
+        for water in self.flowing_water:
+            water.draw(self.screen)
+        for portal in self.portals:
+            portal.draw(self.screen)
+        for bubble in self.bubbles:
+            bubble.draw(self.screen)
+        if self.map_front is not None:
+            self.screen.blit(self.map_front, (0, 0))      # drawn after the bubbles, so it hides them
+
+    # ----- "vs AI", sending monsters, and the box for a chosen tower (upgrades and Sell) -----
+    def check_winner(self):
+        """In "vs AI": whoever's health reaches 0 first loses. If both last all the waves, the one with more
+        health left wins (the same health = a draw)."""
+        if self.player.game_over:
+            self.winner = "ai"
+        elif self.rival.game_over:
+            self.winner = "player"
+        elif not self.waves.has_more_waves() and not self.wave_is_running():
+            if self.player.health > self.rival.health:
+                self.winner = "player"
+            elif self.player.health < self.rival.health:
+                self.winner = "ai"
+            else:
+                self.winner = "draw"
+
+    def get_sendable(self):
+        """The monster types that can be sent now: the ones that have already appeared in the waves so far
+        (Runners from wave 4, Tanks from wave 8 ...). Grunts can be sent from the start."""
+        sendable = []
+        for name in SEND_ORDER:
+            if self.get_unlock_wave(name) <= max(self.waves.wave_number, 1):
+                sendable.append(name)
+        return sendable
+
+    def get_unlock_wave(self, name):
+        """The first wave in WAVES that has this type of monster in it."""
+        column = WAVE_MONSTER_ORDER.index(name)
+        for number in range(len(WAVES)):
+            if WAVES[number][column] > 0:
+                return number + 1
+        return len(WAVES) + 1                   # (never appears)
+
+    def send_monster(self, from_board, to_board, name):
+        """Sends one monster from one side to the other: it pays the cost, gets the extra income for the rest of
+        the game, and the monster comes out of the other side's entrance portal straight away.
+        Validation: returns False (and sends nothing) if that type can't be sent yet or it can't be afforded."""
+        if name not in self.get_sendable():
+            return False
+        cost = SEND_TYPES[name]["cost"]
+        if from_board.crystals < cost:
+            return False
+        from_board.crystals = from_board.crystals - cost
+        from_board.income = from_board.income + SEND_TYPES[name]["income"]
+        to_board.monsters.append(self.make_monster(name))
+        return True
+
+    def get_tab_button(self, number):
+        """The Build (0) and Send (1) tabs at the top of the side menu ("vs AI" only)."""
+        panel = self.get_menu_rect()
+        return pygame.Rect(panel.x + 8 + number * 86, panel.y + 6, 80, 32)
+
+    def handle_click(self, pos):
+        """Clicks on the box of the chosen defence (upgrades and Sell) are dealt with first.
+        In "vs AI" the side menu has two tabs: Build (the defences) and Send (monsters to send at the AI).
+        Clicking a Send card sends that monster. Everything else works as usual."""
+        panel = self.get_panel_rect()
+        if panel is not None and panel.collidepoint(pos):
+            self.click_panel(panel, pos)
+            return
+        if self.rival is not None and self.menu_open:
+            for number in range(2):
+                if self.get_tab_button(number).collidepoint(pos):
+                    self.menu_page = ["Build", "Send"][number]
+                    self.dragging = None
+                    return
+            if self.menu_page == "Send":
+                for number in range(len(SEND_ORDER)):
+                    if self.get_card_rect(number).collidepoint(pos):
+                        self.send_monster(self.player, self.rival, SEND_ORDER[number])
+                        return
+                if self.get_menu_rect().collidepoint(pos):
+                    return
+        self.handle_build_click(pos)
+
+    def get_panel_rect(self):
+        """Where the box for the chosen defence goes: next to it (to the right if there's room, otherwise to the
+        left), kept on the screen. None if none of the player's defences is chosen (or the AI's side is showing)."""
+        thing = self.selected
+        if thing is None or self.watching_ai:
+            return None
+        if thing in self.player.towers:
+            height = 300
+        elif thing in self.player.spikes or thing in self.player.barriers:
+            height = 130
+        else:
+            return None
+        width = 300
+        right_limit = WIDTH - 10
+        if self.menu_open:
+            right_limit = WIDTH - MENU_WIDTH - 40
+        x = thing.x + 45
+        if x + width > right_limit:
+            x = thing.x - 45 - width
+        y = thing.y - height // 2
+        if y < HUD_HEIGHT + 5:
+            y = HUD_HEIGHT + 5
+        if y + height > HEIGHT - 60:
+            y = HEIGHT - 60 - height                # (above the buttons along the bottom)
+        return pygame.Rect(x, y, width, height)
+
+    def get_upgrade_button(self, panel, number):
+        """Upgrade 0 or 1 in the box."""
+        return pygame.Rect(panel.x + 10, panel.y + 92 + number * 72, panel.width - 20, 64)
+
+    def get_sell_button(self, panel):
+        return pygame.Rect(panel.x + 10, panel.bottom - 52, panel.width - 20, 42)
+
+    def click_panel(self, panel, pos):
+        """A click inside the box: buy an upgrade, or sell (which closes the box). Clicks anywhere else in the
+        box do nothing (so the box doesn't close)."""
+        thing = self.selected
+        if thing in self.player.towers and thing.kind in TOWER_UPGRADES:
+            for number in range(len(TOWER_UPGRADES[thing.kind])):
+                if self.get_upgrade_button(panel, number).collidepoint(pos):
+                    if self.player.buy_upgrade(thing, number):
+                        # Sparkles, a ring and "UPGRADED!"
+                        self.player.burst(thing.x, thing.y - 20, [YELLOW, WHITE, (255, 240, 160)], 30, 5, 5, 35, -0.05)
+                        self.player.rings.append(Ring(thing.x, thing.y, 60, YELLOW, 22))
+                        self.player.texts.append(FloatingText(thing.x, thing.y - 60, "UPGRADED!", YELLOW, 30, 60))
+                        self.play_sound("upgrade")
+                    else:
+                        self.play_sound("nope")
+                    return
+        if self.get_sell_button(panel).collidepoint(pos):
+            gained = self.player.sell(thing)
+            self.selected = None
+            self.player.burst(thing.x, thing.y, [(170, 150, 120), YELLOW], 20, 4, 5, 25, 0.15)
+            self.player.texts.append(FloatingText(thing.x, thing.y - 40, "+" + str(gained), YELLOW, 30, 60))
+            self.play_sound("sell")
+
+    def get_tower_title(self, thing):
+        if thing in self.player.spikes:
+            return "Spikes"
+        if thing in self.player.barriers:
+            return "Barrier"
+        return thing.kind + " Tower"
+
+    def draw_selected_info(self):
+        """The range circle and spikes / barrier info, then the box with the upgrades and Sell."""
+        self.draw_path_defence_info()
+        panel = self.get_panel_rect()
+        if panel is None:
+            return
+        thing = self.selected
+        mouse = get_mouse_position()
+        pygame.draw.rect(self.screen, (25, 25, 25), panel, border_radius=10)
+        pygame.draw.rect(self.screen, WHITE, panel, 2, border_radius=10)
+        draw_text(self.screen, self.get_tower_title(thing), 32, WHITE, (panel.centerx, panel.y + 22))
+        font = get_font(20)
+        lines = []
+        if thing in self.player.towers:
+            if thing.kind == "Support":
+                lines.append("Towers in range fire " + str(round(thing.get_boost(), 2)) + "x as fast")
+                lines.append("Range " + str(thing.get_range()) + " px")
+            else:
+                shots = 60 / max(thing.get_fire_delay(), 1)
+                lines.append("Damage " + str(round(thing.get_damage(), 1)) + "   Range " + str(thing.get_range()) +
+                             " px   " + str(round(shots, 1)) + " shots/s")
+                lines.append("Hits: " + thing.stats["targets"] + "     Defeated: " + str(thing.defeated))
+        elif thing in self.player.spikes:
+            lines.append(str(thing.uses_left) + " uses left")
+        else:
+            lines.append("Health " + str(thing.health) + " / " + str(BARRIER_HEALTH))
+        y = panel.y + 44
+        for line in lines:
+            text = font.render(line, True, (220, 220, 220))
+            self.screen.blit(text, text.get_rect(center=(panel.centerx, y + 10)))
+            y = y + 22
+
+        # The two upgrades: name and price, what it does. Bought ones are green.
+        if thing in self.player.towers and thing.kind in TOWER_UPGRADES:
+            for number in range(len(TOWER_UPGRADES[thing.kind])):
+                upgrade = TOWER_UPGRADES[thing.kind][number]
+                button = self.get_upgrade_button(panel, number)
+                bought = upgrade["name"] in thing.upgrades
+                affordable = self.player.crystals >= upgrade["cost"]
+                if bought:
+                    colour = (40, 110, 50)
+                elif button.collidepoint(mouse) and affordable:
+                    colour = (85, 85, 85)
+                else:
+                    colour = (55, 55, 55)
+                pygame.draw.rect(self.screen, colour, button, border_radius=8)
+                if not bought and affordable:
+                    pygame.draw.rect(self.screen, YELLOW, button, 2, border_radius=8)
+                name_text = get_font(24).render(upgrade["name"], True, WHITE)
+                self.screen.blit(name_text, (button.x + 10, button.y + 8))
+                if bought:
+                    price_text = get_font(22).render("Bought", True, (170, 255, 170))
+                elif affordable:
+                    price_text = get_font(24).render(str(upgrade["cost"]), True, YELLOW)
+                else:
+                    price_text = get_font(24).render(str(upgrade["cost"]), True, RED)
+                self.screen.blit(price_text, (button.right - 10 - price_text.get_width(), button.y + 8))
+                description = get_font(19).render(upgrade["description"], True, (200, 200, 200))
+                self.screen.blit(description, (button.x + 10, button.y + 38))
+
+        # Sell: gives back SELL_RATE of everything spent on it
+        button = self.get_sell_button(panel)
+        if button.collidepoint(mouse):
+            pygame.draw.rect(self.screen, (220, 70, 70), button, border_radius=8)
+        else:
+            pygame.draw.rect(self.screen, RED, button, border_radius=8)
+        draw_text(self.screen, "Sell for " + str(self.player.get_sell_price(thing)), 28, WHITE, button.center)
+
+    def draw_side_menu(self):
+        """Solo: the Build menu. "vs AI": the Build / Send tabs on top - Build is the Build menu, Send has a card
+        for each monster you can send at the AI (its cost, the income it adds, or the wave it unlocks on)."""
+        if self.rival is None or not self.menu_open:
+            self.draw_build_menu()
+            return
+        if self.menu_page == "Build":
+            self.draw_build_menu()
+        else:
+            self.draw_send_menu()
+        # The two tabs, drawn over the menu's heading
+        panel = self.get_menu_rect()
+        pygame.draw.rect(self.screen, (30, 30, 30), (panel.x, panel.y, panel.width, 44))
+        for number in range(2):
+            name = ["Build", "Send"][number]
+            tab = self.get_tab_button(number)
+            if name == self.menu_page:
+                pygame.draw.rect(self.screen, (90, 90, 90), tab, border_radius=8)
+                pygame.draw.rect(self.screen, YELLOW, tab, 2, border_radius=8)
+            else:
+                pygame.draw.rect(self.screen, (55, 55, 55), tab, border_radius=8)
+            draw_text(self.screen, name, 28, WHITE, tab.center)
+
+    def draw_send_menu(self):
+        """The Send tab: a card for each monster - its picture, name, cost and the income it adds.
+        Cards for monsters that haven't appeared in the waves yet are greyed out with the wave they unlock on."""
+        mouse = get_mouse_position()
+        panel = self.get_menu_rect()
+        panel_surface = pygame.Surface((panel.width, panel.height), pygame.SRCALPHA)
+        panel_surface.fill((30, 30, 30, 225))
+        self.screen.blit(panel_surface, (panel.x, panel.y))
+        sendable = self.get_sendable()
+        for number in range(len(SEND_ORDER)):
+            name = SEND_ORDER[number]
+            card = self.get_card_rect(number)
+            details = SEND_TYPES[name]
+            unlocked = name in sendable
+            affordable = unlocked and self.player.crystals >= details["cost"]
+            if card.collidepoint(mouse) and unlocked:
+                card_colour = (90, 90, 90)
+            else:
+                card_colour = (60, 60, 60)
+            pygame.draw.rect(self.screen, card_colour, card, border_radius=8)
+            if affordable:
+                pygame.draw.rect(self.screen, YELLOW, card, 2, border_radius=8)
+            else:
+                pygame.draw.rect(self.screen, (110, 110, 110), card, 2, border_radius=8)
+            pygame.draw.rect(self.screen, (135, 140, 145), (card.x + 6, card.y + 7, card.width - 12, 76),
+                             border_radius=6)
+            icon = self.send_icons[name]
+            self.screen.blit(icon, icon.get_rect(center=(card.centerx, card.y + 45)))
+            draw_text(self.screen, name, 24, WHITE, (card.centerx, card.y + 96))
+            if not unlocked:
+                draw_text(self.screen, "Wave " + str(self.get_unlock_wave(name)), 24, (170, 170, 170),
+                          (card.centerx, card.y + 120))
+            else:
+                if affordable:
+                    cost_colour = YELLOW
+                else:
+                    cost_colour = RED
+                draw_text(self.screen, str(details["cost"]), 26, cost_colour, (card.centerx, card.y + 118))
+                draw_text(self.screen, "+" + str(details["income"]) + " a wave", 18, (140, 230, 140),
+                          (card.centerx, card.y + 136))
+
+    def draw_rival_view(self):
+        """A small live picture of the AI's side in the top left corner, with its health and crystals.
+        The picture is only remade every 3 frames (it's small, so nobody notices, and it saves time)."""
+        x, y, width, height = RIVAL_VIEW
+        self.rival_view_timer = self.rival_view_timer - 1
+        if self.rival_view is None or self.rival_view_timer <= 0:
+            self.rival_view_timer = 3
+            full_size = self.game_map.copy()                # the map without the moving water (it's tiny anyway)
+            self.rival.draw(full_size)
+            self.rival_view = pygame.transform.smoothscale(full_size, (width, height))
+        self.screen.blit(self.rival_view, (x, y))
+        pygame.draw.rect(self.screen, BLACK, (x - 2, y - 2, width + 4, height + 4), 3)
+        # The AI's health bar along the bottom of the picture, and a label
+        filled = int(width * self.rival.health / START_HEALTH)
+        pygame.draw.rect(self.screen, HEALTH_EMPTY, (x, y + height - 10, width, 10))
+        pygame.draw.rect(self.screen, HEALTH_RED, (x, y + height - 10, filled, 10))
+        label = "AI: " + str(self.rival.health) + " health, " + str(self.rival.crystals) + " crystals"
+        draw_outlined_text(self.screen, label, 22, WHITE, (x + width // 2, y + 14))
+        if self.ai.last_sent != "":
+            draw_outlined_text(self.screen, "Last sent you: " + self.ai.last_sent, 18, YELLOW, (x + width // 2, y + 34))
+        draw_outlined_text(self.screen, "Tab = watch the AI", 18, (210, 210, 210), (x + width // 2, y + height - 24))
+
+    def draw_game_over(self, can_hover):
+        """The results screen: the result, stars that pop in one by one, stats that count up, the MVP tower."""
+        if not self.is_finished():
+            return
+        self.screen.blit(self.dark_shade, (0, 0))
+        panel = pygame.Rect(WIDTH // 2 - 330, 70, 660, 600)
+        draw_pixel_panel(self.screen, panel, (30, 20, 50, 240))
+        if self.rival is None:
+            if self.victory:
+                title = "VICTORY!"
+                colour = YELLOW
+            else:
+                title = "GAME OVER"
+                colour = HEALTH_RED
+        elif self.winner == "player":
+            title = "YOU WIN!"
+            colour = YELLOW
+        elif self.winner == "ai":
+            title = "THE AI WINS"
+            colour = HEALTH_RED
+        else:
+            title = "IT'S A DRAW"
+            colour = WHITE
+        draw_pixel_text(self.screen, title, 80, colour, (WIDTH // 2, panel.y + 55))
+
+        # Stars pop in one after another
+        stars = self.get_stars()
+        for number in range(3):
+            appear_at = 20 + number * 15
+            if self.end_timer < appear_at:
+                continue
+            if number < stars:
+                picture = self.star_picture
+            else:
+                picture = self.empty_star_picture
+            grow = 1
+            age = self.end_timer - appear_at
+            if age < 8:
+                grow = 1 + 0.6 * (8 - age) / 8
+            picture = pygame.transform.scale(picture, (int(picture.get_width() * grow),
+                                                       int(picture.get_height() * grow)))
+            self.screen.blit(picture, picture.get_rect(center=(WIDTH // 2 - 80 + number * 80, panel.y + 140)))
+
+        # The stats count up from 0
+        counting = min(1, max(0, (self.end_timer - 60) / 60))
+        seconds = self.stats["frames"] // FPS
+        time_text = str(seconds // 60) + ":" + str(seconds % 60).zfill(2)
+        rows = [("Wave reached", str(int(self.waves.wave_number * counting))),
+                ("Monsters defeated", str(int(self.stats["defeated"] * counting))),
+                ("Crystals earned", str(int(self.stats["crystals_earned"] * counting))),
+                ("Damage dealt", str(int(self.stats["damage"] * counting))),
+                ("Best combo", "x" + str(int(self.stats["best_combo"] * counting))),
+                ("Time played", time_text)]
+        y = panel.y + 205
+        for name, value in rows:
+            words = make_pixel_text(name, 26, (210, 210, 230))
+            self.screen.blit(words, words.get_rect(midleft=(panel.x + 70, y)))
+            number_picture = make_pixel_text(value, 26, WHITE)
+            self.screen.blit(number_picture, number_picture.get_rect(midright=(panel.x + 330, y)))
+            y = y + 38
+
+        # MVP tower on the right
+        mvp = self.get_mvp()
+        draw_pixel_text(self.screen, "MVP", 30, YELLOW, (panel.x + 500, panel.y + 210))
+        if mvp is not None:
+            icon = fit_picture(self.icons[mvp.kind], 110, 120)
+            self.screen.blit(icon, icon.get_rect(center=(panel.x + 500, panel.y + 300)))
+            draw_pixel_text(self.screen, mvp.kind + " Tower", 24, WHITE, (panel.x + 500, panel.y + 380))
+            draw_pixel_text(self.screen, str(mvp.defeated) + " defeated", 22, (210, 210, 230),
+                            (panel.x + 500, panel.y + 408))
+        else:
+            draw_pixel_text(self.screen, "-", 30, WHITE, (panel.x + 500, panel.y + 300))
+        if self.new_best and (self.end_timer // 20) % 2 == 0:
+            draw_pixel_text(self.screen, "NEW BEST!", 34, (255, 120, 220), (panel.x + 500, panel.y + 460))
+        self.game_over_button.draw(self.screen, can_hover=can_hover)
 
     def draw_game(self):
-        self.screen.blit(self.game_map, (0, 0))
-        self.monster.draw(self.screen)
-        # Test HUD - will be designed properly later (max 20% of screen)
-        pygame.draw.rect(self.screen, BLACK, (0, 0, WIDTH, 50))
-        draw_text(self.screen, f"Health: {self.health}", 36, WHITE, (120, 25))
-        draw_text(self.screen, f"Crystals: {self.crystals}", 36, YELLOW, (380, 25))
-        draw_text(self.screen, f"Difficulty: {self.selected_difficulty}", 36, WHITE, (680, 25))
-        draw_text(self.screen, "Esc = Menu", 36, GREY, (1150, 25))
+        """The game screen: the map, the side being shown (defences, monsters, effects), then everything on top.
+        The map, monsters and towers shake (when something big happens) - the buttons and writing on top don't."""
+        self.draw_map()
+        board = self.get_shown_board()
+        if board is self.player:
+            self.draw_hover_range()
+            self.player.draw(self.screen, self.selected)
+        else:
+            board.draw(self.screen)
+        for meteor in self.meteors:
+            meteor.draw(self.screen)
+        for particle in self.ambient:
+            particle.draw(self.screen, self.firefly_glow)
+        if self.shake > 0:
+            self.screen.scroll(int(random.uniform(-self.shake, self.shake)),
+                               int(random.uniform(-self.shake, self.shake)))
+        self.draw_screen_edges()
+        if board is self.player:
+            self.draw_selected_info()
+            self.draw_target_mode()
+
+        can_hover = not self.show_settings and not self.show_quit_popup and self.dragging is None
+        self.draw_hud(can_hover)
+        self.draw_boss_bar(board)
+        self.draw_waves(can_hover)
+        if board is self.player:
+            self.draw_side_menu()
+        self.draw_extras(can_hover)
+        self.draw_speed_button(can_hover)
+        if TEST_BUTTONS:
+            self.draw_test_buttons(can_hover)   # spawn buttons (dev_mode.py only)
+        self.draw_abilities()
+        self.draw_wave_preview()
+        self.draw_combo()
+        if self.dragging is not None:
+            self.draw_dragged()
+        if self.aiming:
+            self.draw_meteor_aim()
+        for message in self.messages:
+            message.draw(self.screen)
+        toast_right = WIDTH - 10
+        if self.menu_open:
+            toast_right = WIDTH - MENU_WIDTH - 40
+        for number in range(len(self.toasts)):
+            self.toasts[number].draw(self.screen, number, toast_right)
+        self.draw_help_card()
+        if self.paused and not self.is_finished():
+            self.screen.blit(self.dark_shade, (0, 0))
+            draw_pixel_text(self.screen, "PAUSED", 90, WHITE, (WIDTH // 2, HEIGHT // 2 - 30))
+            draw_pixel_text(self.screen, "Press P to carry on", 30, YELLOW, (WIDTH // 2, HEIGHT // 2 + 40))
+        self.draw_game_over(can_hover)
+
+    def get_shown_board(self):
+        """While watching (Tab), the AI's side is drawn instead of the player's."""
+        if self.watching_ai:
+            return self.rival
+        return self.player
+
+    def draw_extras(self, can_hover):
+        """The view of the AI's side (or, while watching it, a message saying how to go back),
+        and the player's income under their crystals."""
+        if self.rival is None:
+            return
+        # The income from the wave that's running now (or the next one, between waves)
+        wave = self.waves.wave_number
+        if not self.wave_is_running():
+            wave = wave + 1
+        income = WAVE_INCOME_BASE + WAVE_INCOME_GROWTH * wave + self.player.income
+        draw_outlined_text(self.screen, "Income: +" + str(income) + " a wave", 22, YELLOW, (400, 52))
+        if self.watching_ai:
+            draw_outlined_text(self.screen, "Watching the AI's side - Tab to go back to yours", 34, YELLOW,
+                               (WIDTH // 2, 230))
+        else:
+            self.draw_rival_view()
+
+    def draw_hud(self, can_hover):
+        """The top bar in pixel style: settings, a heart + health bar that slides down, a crystal + a rolling
+        counter, the wave, the difficulty, achievements and the controls hint."""
+        bar_background = pygame.Surface((WIDTH, HUD_HEIGHT), pygame.SRCALPHA)
+        bar_background.fill((10, 6, 20, 150))
+        self.screen.blit(bar_background, (0, 0))
+        pygame.draw.line(self.screen, (22, 14, 30), (0, HUD_HEIGHT), (WIDTH, HUD_HEIGHT), 3)
+        self.game_settings_button.draw(self.screen, can_hover=can_hover)
+
+        # Health: the white part shows health just lost, then slides away
+        bar = pygame.Rect(HEALTH_BAR)
+        bar.x = bar.x + 26
+        heart = self.heart_icon
+        if self.player.health <= LOW_HEALTH:
+            beat = 1 + 0.2 * max(0, math.sin(pygame.time.get_ticks() / 160))
+            heart = pygame.transform.scale(heart, (int(heart.get_width() * beat), int(heart.get_height() * beat)))
+        self.screen.blit(heart, heart.get_rect(center=(bar.x - 14, bar.centery)))
+        pygame.draw.rect(self.screen, HEALTH_EMPTY, bar)
+        shown_width = int(bar.width * self.shown_health / START_HEALTH)
+        real_width = int(bar.width * self.player.health / START_HEALTH)
+        pygame.draw.rect(self.screen, WHITE, (bar.x, bar.y, shown_width, bar.height))
+        pygame.draw.rect(self.screen, HEALTH_RED, (bar.x, bar.y, real_width, bar.height))
+        pygame.draw.rect(self.screen, (255, 120, 120), (bar.x, bar.y, real_width, 5))     # shine along the top
+        pygame.draw.rect(self.screen, (22, 14, 30), bar, 3)
+        draw_pixel_text(self.screen, str(self.player.health) + " / " + str(START_HEALTH), 22, WHITE, bar.center)
+
+        # Crystals: the number rolls up and glows when you gain some
+        self.screen.blit(self.crystal_icon, self.crystal_icon.get_rect(center=(345, 25)))
+        if self.crystal_glow > 0:
+            colour = (255, 255, 180)
+        else:
+            colour = YELLOW
+        draw_pixel_text(self.screen, str(int(self.shown_crystals)), 36, colour, (410, 25))
+        if self.bounty_timer > 0:
+            draw_pixel_text(self.screen, "x2", 22, (255, 240, 120), (470, 14))
+
+        draw_pixel_text(self.screen, self.get_wave_text(), 32, WHITE, (575, 25))
+        draw_pixel_text(self.screen, self.selected_difficulty, 28, (200, 200, 230), (715, 25))
+        # Achievements unlocked
+        trophy = pygame.transform.scale(self.trophy_icon, (24, 24))
+        self.screen.blit(trophy, trophy.get_rect(center=(810, 25)))
+        count = str(len(self.save_data["achievements"])) + "/" + str(len(ACHIEVEMENTS))
+        draw_pixel_text(self.screen, count, 22, YELLOW, (850, 25))
+        if TEST_BUTTONS:
+            draw_pixel_text(self.screen, "DEV: C +500  N next wave  H health", 18, (255, 140, 140), (1000, 25))
+        else:
+            draw_pixel_text(self.screen, "H Help   P Pause   Esc Menu", 20, (210, 210, 210), (1120, 25))
+
+    def draw_path_defence_info(self):
+        """Extra info over spikes and barriers when they're selected."""
+        if self.selected in self.spikes:
+            text = f"{self.selected.uses_left} uses left"
+            draw_text(self.screen, text, 26, WHITE, (self.selected.x, self.selected.y - 38))
+        if self.selected in self.barriers:
+            text = f"{self.selected.health} / {BARRIER_HEALTH}"
+            draw_text(self.screen, text, 26, WHITE, (self.selected.x, self.selected.y - 60))
+
+    def draw_build_menu(self):
+        mouse = get_mouse_position()
+
+        # The tab (always visible): ">" hides the menu, "<" opens it
+        tab = self.get_tab_rect()
+        if tab.collidepoint(mouse):
+            tab_colour = GREY
+        else:
+            tab_colour = DARK_GREY
+        pygame.draw.rect(self.screen, tab_colour, tab, border_top_left_radius=10, border_bottom_left_radius=10)
+        if self.menu_open:
+            draw_text(self.screen, ">", 40, WHITE, tab.center)
+        else:
+            draw_text(self.screen, "<", 40, WHITE, tab.center)
+        if not self.menu_open:
+            return
+
+        panel = self.get_menu_rect()
+        panel_surface = pygame.Surface((panel.width, panel.height), pygame.SRCALPHA)
+        panel_surface.fill((30, 30, 30, 225))
+        self.screen.blit(panel_surface, (panel.x, panel.y))
+        draw_text(self.screen, "Defences", 34, WHITE, (panel.centerx, panel.y + 22))
+
+        hovered = None
+        for number in range(len(MENU_ORDER)):
+            name = MENU_ORDER[number]
+            card = self.get_card_rect(number)
+            affordable = self.crystals >= TOWER_TYPES[name]["cost"]
+            if card.collidepoint(mouse) and self.dragging is None:
+                hovered = name
+                card_colour = (90, 90, 90)
+            else:
+                card_colour = (60, 60, 60)
+            pygame.draw.rect(self.screen, card_colour, card, border_radius=8)
+            if affordable:
+                pygame.draw.rect(self.screen, YELLOW, card, 2, border_radius=8)
+            else:
+                pygame.draw.rect(self.screen, (110, 110, 110), card, 2, border_radius=8)
+            # lighter panel behind the picture, so dark ones (spikes, barrier) are easy to see
+            pygame.draw.rect(self.screen, (135, 140, 145), (card.x + 6, card.y + 7, card.width - 12, 82), border_radius=6)
+            icon = self.card_icons[name]
+            self.screen.blit(icon, icon.get_rect(center=(card.centerx, card.y + 48)))
+            draw_text(self.screen, name, 24, WHITE, (card.centerx, card.y + 102))
+            if affordable:
+                draw_text(self.screen, str(TOWER_TYPES[name]["cost"]), 26, YELLOW, (card.centerx, card.y + 126))
+            else:
+                draw_text(self.screen, str(TOWER_TYPES[name]["cost"]), 26, RED, (card.centerx, card.y + 126))
+
+        if hovered is not None:
+            self.draw_info_box(hovered)
+
+    def draw_info_box(self, name):
+        """Little info panel next to the menu: cost, range, what it targets and what it does."""
+        stats = TOWER_TYPES[name]
+        box = pygame.Rect(WIDTH - MENU_WIDTH - 310, HUD_HEIGHT + 110, 290, 200)
+        pygame.draw.rect(self.screen, (25, 25, 25), box, border_radius=10)
+        pygame.draw.rect(self.screen, WHITE, box, 2, border_radius=10)
+        if name == "Spikes" or name == "Barrier":
+            title = name
+        else:
+            title = name + " Tower"
+        draw_text(self.screen, title, 34, WHITE, (box.centerx, box.y + 22))
+        font = get_font(24)
+        lines = [f"Cost: {stats['cost']} crystals", f"Targets: {stats['targets']}"]
+        if stats["range"] > 0:
+            lines.append(f"Range: {stats['range']} m")
+        for line in wrap_text(stats["description"], 30):
+            lines.append(line)
+        y = box.y + 50
+        for line in lines:
+            self.screen.blit(font.render(line, True, WHITE), (box.x + 14, y))
+            y = y + 24
+        if self.crystals < stats["cost"]:
+            self.screen.blit(font.render("Not enough crystals!", True, RED), (box.x + 14, y + 4))
+
+    def draw_dragged(self):
+        """The defence following the mouse: grey = can place, red = can't."""
+        mouse = get_mouse_position()
+        x = mouse[0]
+        y = mouse[1]
+        name = self.dragging
+        allowed = self.can_place(name, x, y)
+        stats = TOWER_TYPES[name]
+
+        if stats["placed_on"] == "path":
+            if allowed:
+                pygame.draw.circle(self.screen, RANGE_GREY, (x, y), PATH_RADIUS + 6, 3)
+            else:
+                pygame.draw.circle(self.screen, RED, (x, y), PATH_RADIUS + 6, 3)
+            draw_text(self.screen, "Place on the path", 24, WHITE, (x, y + 40))
+        else:
+            if name == "Support":
+                circle_colour = YELLOW
+            else:
+                circle_colour = RANGE_GREY
+            if not allowed:
+                circle_colour = RED
+            draw_range_circle(self.screen, x, y, int(stats["range"] * METRE), circle_colour)
+            if not allowed:
+                pygame.draw.circle(self.screen, RED, (x, y), BASE_RADIUS, 3)
+
+        if name == "Barrier":
+            picture = self.tower_pictures["Barrier"]["pictures"][self.barrier_direction].copy()
+            draw_text(self.screen, "R / scroll = turn", 24, WHITE, (x, y - 60))
+        else:
+            picture = self.icons[name].copy()
+        picture.set_alpha(190)          # slightly see-through until it's placed
+        if stats["placed_on"] == "path":
+            self.screen.blit(picture, picture.get_rect(center=(x, y)))
+        else:
+            self.screen.blit(picture, picture.get_rect(midbottom=(x, y + 24)))
+
+    def get_wave_text(self):
+        """e.g. "Wave 4/50" for the top of the screen ("Wave 0/50" before the first wave)."""
+        return "Wave " + str(self.waves.wave_number) + "/" + str(len(WAVES))
+
+    def draw_waves(self, can_hover):
+        """The wave button (with the countdown and early bonus), a big banner when a wave starts, and the
+        "wave complete" message."""
+        if self.can_start_wave() and not self.is_finished():
+            if self.waves.wave_number == 0:
+                self.wave_button.text = "Start Wave"
+            else:
+                self.wave_button.text = "Next Wave"
+            self.wave_button.draw(self.screen, can_hover=can_hover)
+            if self.next_wave_timer is not None:
+                seconds = math.ceil(self.next_wave_timer / FPS)
+                above = (self.wave_button.rect.centerx, self.wave_button.rect.y - 32)
+                draw_pixel_text(self.screen, "Next wave in " + str(seconds), 20, WHITE, (above[0], above[1] - 12))
+                draw_pixel_text(self.screen, "Call early +" + str(seconds * EARLY_BONUS_PER_SECOND), 20, YELLOW,
+                                (above[0], above[1] + 10))
+                # A bar that empties as the countdown runs out
+                left = self.next_wave_timer / WAVE_COUNTDOWN
+                rect = self.wave_button.rect
+                pygame.draw.rect(self.screen, (22, 14, 30), (rect.x, rect.bottom + 2, rect.width, 6))
+                pygame.draw.rect(self.screen, YELLOW, (rect.x, rect.bottom + 2, int(rect.width * left), 6))
+        if self.waves.banner_timer > 0:
+            # A dark ribbon slides open across the screen, with the wave number on it
+            opened = min(1, self.banner_frame / 12)
+            if self.waves.banner_timer < 20:
+                opened = self.waves.banner_timer / 20
+            height = int(110 * opened)
+            ribbon = pygame.Surface((WIDTH, max(height, 1)), pygame.SRCALPHA)
+            ribbon.fill((10, 5, 20, 190))
+            self.screen.blit(ribbon, (0, 150 - height // 2))
+            pygame.draw.line(self.screen, SHOCKWAVE_COLOUR, (0, 150 - height // 2), (WIDTH, 150 - height // 2), 3)
+            pygame.draw.line(self.screen, SHOCKWAVE_COLOUR, (0, 150 + height // 2), (WIDTH, 150 + height // 2), 3)
+            if opened > 0.8:
+                draw_pixel_text(self.screen, "WAVE " + str(self.waves.wave_number), 72, WHITE, (WIDTH // 2, 135))
+                special = self.waves.get_special()
+                if special != "":
+                    draw_pixel_text(self.screen, special + "!", 32, YELLOW, (WIDTH // 2, 182))
+        if self.income_message_timer > 0:
+            draw_pixel_text(self.screen, self.income_message, 36, YELLOW, (WIDTH // 2, 150))
+
+    def draw_speed_button(self, can_hover):
+        """The fast forward button, with the speed it's on above it (e.g. "x2")."""
+        self.speed_button.draw(self.screen, can_hover=can_hover)
+        speed_text = "x" + str(GAME_SPEEDS[self.speed_number])
+        text_x = self.speed_button.rect.centerx         # just above the speed button
+        text_y = self.speed_button.rect.top - 14
+        draw_outlined_text(self.screen, speed_text, 30, WHITE, (text_x, text_y))
+
+    def draw_test_buttons(self, can_hover):
+        """Testing only (dev_mode.py): the row of spawn-a-monster buttons."""
+        for name in self.spawn_buttons:
+            self.spawn_buttons[name].draw(self.screen, can_hover=can_hover)
+
+    # ----- Saving and achievements -----
+    def load_save(self):
+        """Loads the achievements and best waves from SAVE_FILE.
+        Validation: a missing, broken or edited file just gives a fresh save instead of crashing."""
+        data = {"achievements": [], "best_waves": {}}
+        try:
+            with open(SAVE_FILE, "r") as file:
+                loaded = json.load(file)
+        except (OSError, ValueError):
+            return data
+        if not isinstance(loaded, dict):
+            return data
+        if "achievements" in loaded and isinstance(loaded["achievements"], list):
+            for name in loaded["achievements"]:
+                if isinstance(name, str):
+                    data["achievements"].append(name)
+        if "best_waves" in loaded and isinstance(loaded["best_waves"], dict):
+            for key in loaded["best_waves"]:
+                if isinstance(loaded["best_waves"][key], int):
+                    data["best_waves"][key] = loaded["best_waves"][key]
+        return data
+
+    def save(self):
+        try:
+            with open(SAVE_FILE, "w") as file:
+                json.dump(self.save_data, file, indent=2)
+        except OSError:
+            pass                        # can't save (e.g. read-only folder) - the game carries on anyway
+
+    def unlock(self, achievement_id):
+        """Unlocks an achievement (once ever): saves it, shows a pop-up and plays a fanfare."""
+        if achievement_id in self.save_data["achievements"]:
+            return
+        for achievement in ACHIEVEMENTS:
+            if achievement[0] == achievement_id:
+                self.save_data["achievements"].append(achievement_id)
+                self.save()
+                self.toasts.append(Toast("Achievement: " + achievement[1], achievement[2], self.trophy_icon))
+                self.play_sound("achievement")
+
+    # ----- Game feel -----
+    def reset_extras(self):
+        """Everything for the game feel, hero powers and stats, back to the start (a new game)."""
+        self.stats = {"defeated": 0, "crystals_earned": 0, "damage": 0, "health_lost": 0, "frames": 0,
+                      "best_combo": 0}
+        self.next_wave_timer = None     # frames until the next wave starts by itself (None = not counting)
+        self.wave_start_health = START_HEALTH
+        self.shake = 0                  # how strong the screen shake is now
+        self.red_flash = 0              # frames left of the red edges (lost health)
+        self.blue_flash = 0             # frames left of the blue edges (Frost Nova)
+        self.combo = 0
+        self.combo_timer = 0
+        self.combo_pop = 0
+        self.bounty_timer = 0
+        self.aiming = False             # True while choosing where the meteor lands
+        self.meteors = []
+        self.messages = []              # floating writing drawn on top of everything (not on the map)
+        self.ambient = []
+        self.shown_health = START_HEALTH        # the health bar slides down to the real health
+        self.shown_crystals = 0                 # the crystal counter rolls up/down to the real number
+        self.crystal_glow = 0
+        self.banner_frame = 0
+        self.boss_warning = 0           # frames left of "A BOSS APPROACHES!"
+        self.boss_defeated_timer = 0
+        self.help_timer = 8 * FPS       # the controls card shows for the first 8 seconds of a game
+        self.heartbeat_timer = 0
+        self.end_timer = 0              # frames since the game ended (for the results screen animation)
+        self.result_saved = False
+        self.new_best = False
+        self.victory = False
+        self.paused = False
+        self.show_damage = True
+        for ability in self.abilities:
+            ability.timer = 0
+
+    def play_sound(self, name):
+        if self.sound_on:
+            self.sounds.play(name)
+
+    def add_shake(self, amount):
+        if amount > self.shake:
+            self.shake = amount
+
+    # ----- Things that happen in the battle (Board calls these) -----
+    def monster_hit(self, board, monster, damage, tower):
+        """A tower hit a monster: damage number and sparks (only on the side being shown)."""
+        if board is self.player:
+            self.stats["damage"] = self.stats["damage"] + damage
+        if board is not self.get_shown_board():
+            return
+        centre = monster.get_body_centre()
+        colour = tower.stats["shot_colour"]
+        board.burst(centre[0], centre[1], [colour, WHITE], 4, 3, 4, 12)
+        if self.show_damage and damage >= 1:
+            size = 20 + int(min(damage, 60) / 3)
+            if tower.kind == "Standard":
+                colour = WHITE
+            x = centre[0] + random.uniform(-10, 10)
+            board.texts.append(FloatingText(x, centre[1] - 20, str(int(damage)), colour, size, 40))
+
+    def tower_fired(self, board, tower):
+        if board is self.player and not self.watching_ai:
+            self.play_sound("shoot_" + tower.kind)
+
+    def monster_defeated(self, board, monster):
+        """A monster was defeated: goo, a fading ghost, "+crystals", a sound, and stats / achievements."""
+        reward = get_reward(monster)
+        if board is self.player:
+            if self.bounty_timer > 0:
+                board.crystals = board.crystals + reward     # Bounty: double crystals
+                reward = reward * 2
+            self.stats["defeated"] = self.stats["defeated"] + 1
+            self.stats["crystals_earned"] = self.stats["crystals_earned"] + reward
+            self.combo = self.combo + 1
+            self.combo_timer = COMBO_TIME
+            self.combo_pop = 10
+            if self.combo > self.stats["best_combo"]:
+                self.stats["best_combo"] = self.combo
+            self.unlock("monster_mash")
+            if self.stats["defeated"] >= 100:
+                self.unlock("pest_control")
+            if self.combo >= 10:
+                self.unlock("mayhem")
+            if monster.kind == "Boss":
+                self.unlock("giant_slayer")
+        if board is not self.get_shown_board():
+            return
+        feet_x = monster.x
+        feet_y = monster.y + MONSTER_FEET_OFFSET - monster.fly_height
+        centre = monster.get_body_centre()
+        board.ghosts.append(DeathGhost(monster.get_shown_picture(), feet_x, feet_y))
+        count = int(14 * monster.size)
+        board.burst(centre[0], centre[1], get_monster_colours(monster), count, 5 * monster.size, 5, 30, 0.25)
+        if board is self.player:
+            if self.bounty_timer > 0:
+                colour = (255, 240, 120)
+            else:
+                colour = YELLOW
+            board.texts.append(FloatingText(centre[0], centre[1] - 30, "+" + str(reward), colour, 26, 60))
+            self.play_sound("pop")
+            self.play_sound("coin")
+        if monster.kind == "Boss":
+            board.burst(centre[0], centre[1], [WHITE, YELLOW, SHOCKWAVE_COLOUR], 80, 10, 7, 60, 0.15)
+            board.rings.append(Ring(centre[0], centre[1], 200, WHITE, 30, 6))
+            self.add_shake(16)
+            self.boss_defeated_timer = 150
+            self.play_sound("boom")
+
+    def monster_escaped(self, board, monster):
+        """A monster got through the exit portal: red flash, shake, a sound and "-10" by the portal."""
+        if board is not self.player:
+            return
+        damage = get_exit_damage(monster)
+        self.stats["health_lost"] = self.stats["health_lost"] + damage
+        if self.watching_ai:
+            return
+        self.add_shake(6 + damage // 5)
+        self.red_flash = 30
+        self.play_sound("hurt")
+        board.texts.append(FloatingText(monster.x, monster.y - 30, "-" + str(damage), HEALTH_RED, 34, 70))
+
+    def boss_slammed(self, board, monster):
+        if board is not self.get_shown_board():
+            return
+        x = monster.x
+        y = monster.y + MONSTER_FEET_OFFSET
+        board.burst(x, y, [(150, 130, 110), (110, 95, 80), SHOCKWAVE_COLOUR], 30, 6, 6, 30, 0.1)
+        self.add_shake(10)
+        self.play_sound("slam")
+
+    def boss_arrived(self, board, monster):
+        if board is self.player and not self.watching_ai:
+            self.boss_warning = 180
+            self.add_shake(5)
+            self.play_sound("roar")
+
+    # ----- Waves, updating and the end of the game -----
+    def get_next_wave_counts(self):
+        """How many of each monster are in the next wave (times the difficulty), as a list of (name, count).
+        An empty list if there are no more waves."""
+        counts = []
+        if not self.waves.has_more_waves():
+            return counts
+        wave = WAVES[self.waves.wave_number]
+        for column in range(len(WAVE_MONSTER_ORDER)):
+            name = WAVE_MONSTER_ORDER[column]
+            count = wave[column]
+            if name != "Boss":
+                count = count * self.waves.multiplier
+            if count > 0:
+                counts.append((name, count))
+        return counts
+
+    def update_music(self):
+        """The music plays (on every screen after the loading screen) while Music is switched on."""
+        playing = self.music_on and self.state != "loading" and self.state != "fading"
+        self.sounds.set_music(playing)
+
+    def update_extras(self):
+        """The countdown between waves, hero powers recharging, the meteors, achievements, the effects that
+        move in real time, and the end of the game (results screen, saving the best wave)."""
+        running = not self.show_settings and not self.show_quit_popup and not self.is_finished()
+        steps = 0
+        if running:
+            steps = GAME_SPEEDS[self.speed_number]
+        self.stats["frames"] = self.stats["frames"] + steps
+
+        # The countdown to the next wave (only between waves, after the first one)
+        if running and self.can_start_wave() and self.waves.wave_number > 0:
+            if self.next_wave_timer is None:
+                # The wave has just ended
+                self.next_wave_timer = WAVE_COUNTDOWN
+                self.play_sound("wave_clear")
+                if self.player.health == self.wave_start_health:
+                    self.unlock("not_today")
+            else:
+                self.next_wave_timer = self.next_wave_timer - steps
+                if self.next_wave_timer <= 0:
+                    self.next_wave_timer = None
+                    self.start_wave()
+
+        for ability in self.abilities:
+            ability.update(steps)
+        if self.bounty_timer > 0:
+            self.bounty_timer = max(0, self.bounty_timer - steps)
+        if self.combo_timer > 0:
+            self.combo_timer = self.combo_timer - steps
+            if self.combo_timer <= 0:
+                self.combo = 0
+
+        # Meteors fall (in game time, so fast forward makes them fall faster too)
+        for step in range(steps):
+            still_falling = []
+            for meteor in self.meteors:
+                if meteor.update():
+                    self.meteor_lands(meteor)
+                else:
+                    position = meteor.get_position()
+                    self.player.add_particle(Particle(position[0], position[1], random.uniform(-1, 1),
+                                                      random.uniform(-1, 1), random.choice([(255, 200, 60),
+                                                      (255, 120, 40), (120, 110, 110)]), 6, 20))
+                    still_falling.append(meteor)
+            self.meteors = still_falling
+
+        # Achievements that are just about how things are now
+        if running:
+            if self.player.crystals >= 1000:
+                self.unlock("hoarder")
+            if len(self.player.towers) >= 10:
+                self.unlock("architect")
+            for tower in self.player.towers:
+                if len(tower.upgrades) >= 2:
+                    self.unlock("fully_loaded")
+            # Solo: every wave beaten = VICTORY!
+            if (self.rival is None and not self.game_over and self.waves.wave_number > 0
+                    and not self.waves.has_more_waves() and not self.wave_is_running()):
+                self.victory = True
+
+        # Things that move in real time (not faster on fast forward)
+        if not self.paused:
+            for particle in self.ambient:
+                particle.update()
+        self.shake = self.shake * SHAKE_FADE
+        if self.shake < 0.5:
+            self.shake = 0
+        if self.red_flash > 0:
+            self.red_flash = self.red_flash - 1
+        if self.blue_flash > 0:
+            self.blue_flash = self.blue_flash - 1
+        if self.combo_pop > 0:
+            self.combo_pop = self.combo_pop - 1
+        if self.boss_warning > 0:
+            self.boss_warning = self.boss_warning - 1
+        if self.boss_defeated_timer > 0:
+            self.boss_defeated_timer = self.boss_defeated_timer - 1
+        if self.help_timer > 0:
+            self.help_timer = self.help_timer - 1
+        self.banner_frame = self.banner_frame + 1
+        still_showing = []
+        for toast in self.toasts:
+            toast.update()
+            if not toast.is_finished():
+                still_showing.append(toast)
+        self.toasts = still_showing
+        still_showing = []
+        for message in self.messages:
+            message.update()
+            if not message.is_finished():
+                still_showing.append(message)
+        self.messages = still_showing
+
+        # The health bar and crystal counter slide towards the real numbers
+        self.shown_health = self.shown_health + (self.player.health - self.shown_health) * 0.08
+        if abs(self.shown_health - self.player.health) < 0.3:
+            self.shown_health = self.player.health
+        if self.player.crystals > self.shown_crystals:
+            self.crystal_glow = 12
+        difference = self.player.crystals - self.shown_crystals
+        if abs(difference) <= 1:
+            self.shown_crystals = self.player.crystals
+        else:
+            self.shown_crystals = self.shown_crystals + difference * 0.2
+        if self.crystal_glow > 0:
+            self.crystal_glow = self.crystal_glow - 1
+
+        # Low health: a heartbeat every second
+        if running and self.player.health <= LOW_HEALTH:
+            self.heartbeat_timer = self.heartbeat_timer - 1
+            if self.heartbeat_timer <= 0:
+                self.heartbeat_timer = FPS
+                self.play_sound("heartbeat")
+
+        # The game has just ended: save the best wave, play a jingle
+        if self.is_finished():
+            if self.end_timer == 0:
+                if self.player_won():
+                    self.play_sound("win")
+                else:
+                    self.play_sound("lose")
+                self.save_best_wave()
+            self.end_timer = self.end_timer + 1
+
+    def player_won(self):
+        return self.victory or self.winner == "player"
+
+    def save_best_wave(self):
+        """Remembers the furthest wave reached on this map and difficulty (and whether it is a new best)."""
+        if self.result_saved:
+            return
+        self.result_saved = True
+        key = str(self.selected_map) + " " + self.selected_difficulty
+        reached = self.waves.wave_number
+        if key not in self.save_data["best_waves"] or reached > self.save_data["best_waves"][key]:
+            self.new_best = reached > 0
+            self.save_data["best_waves"][key] = reached
+            self.save()
+
+    # ----- Hero powers and keys -----
+    def use_ability(self, number):
+        """Uses hero power 0 (Meteor Strike), 1 (Frost Nova) or 2 (Bounty).
+        Validation: it must be ready, otherwise a "nope" sound and a message."""
+        ability = self.abilities[number]
+        mouse = get_mouse_position()
+        if not ability.is_ready():
+            self.messages.append(FloatingText(mouse[0], mouse[1] - 20, "Recharging...", (200, 200, 200), 22, 40))
+            self.play_sound("nope")
+            return
+        if number == 0:
+            self.aiming = not self.aiming       # now click where the meteor should land
+            self.dragging = None
+            self.play_sound("pick")
+        elif number == 1:
+            ability.use()
+            for monster in self.player.monsters:
+                monster.slow_timer = max(monster.slow_timer, FROST_TIME)
+                centre = monster.get_body_centre()
+                self.player.burst(centre[0], centre[1], [(150, 220, 255), WHITE, (90, 160, 255)], 10, 4, 5, 30)
+            self.blue_flash = 40
+            self.play_sound("frost")
+        else:
+            ability.use()
+            self.bounty_timer = BOUNTY_TIME
+            self.messages.append(FloatingText(WIDTH // 2, 260, "BOUNTY! Double crystals", YELLOW, 48, 90))
+            self.play_sound("bounty")
+
+    def meteor_lands(self, meteor):
+        """The meteor explodes: METEOR_DAMAGE to every monster in METEOR_RADIUS (flying ones too)."""
+        defeated = 0
+        for monster in self.player.monsters:
+            if distance_between(monster.x, monster.y, meteor.x, meteor.y) <= METEOR_RADIUS:
+                if not monster.just_defeated:
+                    monster.take_damage(METEOR_DAMAGE)
+                    monster.flash_timer = HIT_FLASH_FRAMES
+                    if monster.just_defeated:
+                        defeated = defeated + 1
+                    centre = monster.get_body_centre()
+                    self.player.texts.append(FloatingText(centre[0], centre[1] - 20, str(METEOR_DAMAGE),
+                                                          (255, 150, 50), 34, 50))
+        self.player.burst(meteor.x, meteor.y, [(255, 220, 90), (255, 130, 40), (200, 60, 30), (90, 80, 80)],
+                          90, 9, 7, 45, 0.2)
+        self.player.rings.append(Ring(meteor.x, meteor.y, METEOR_RADIUS + 20, (255, 200, 80), 24, 8))
+        self.player.rings.append(Ring(meteor.x, meteor.y, METEOR_RADIUS * 2, WHITE, 30, 3))
+        self.add_shake(14)
+        self.play_sound("boom")
+        if defeated >= 5:
+            self.unlock("big_bang")
+
+    def get_ability_area(self):
+        """The box round the hero power buttons (nothing can be built under it)."""
+        first = self.abilities[0].rect
+        last = self.abilities[len(self.abilities) - 1].rect
+        return pygame.Rect(first.x, first.y, last.right - first.x, first.height)
+
+    def pick_defence(self, name):
+        """1-8: picks up that defence (as if dragged from the menu) - then click on the map to build it."""
+        if self.crystals >= TOWER_TYPES[name]["cost"]:
+            self.dragging = name
+            self.selected = None
+            self.aiming = False
+            self.play_sound("pick")
+        else:
+            mouse = get_mouse_position()
+            self.messages.append(FloatingText(mouse[0], mouse[1] - 20, "Not enough crystals!", HEALTH_RED, 22, 50))
+            self.play_sound("nope")
+
+    def aim_meteor(self, pos):
+        """A click while aiming the meteor: it falls there (not on the top bar, the menu or the buttons)."""
+        area = pygame.Rect(pos[0] - 2, pos[1] - 2, 4, 4)
+        if pos[1] < HUD_HEIGHT or self.is_under_buttons(area) or area.colliderect(self.get_ability_area()):
+            self.play_sound("nope")
+            return
+        self.aiming = False
+        self.abilities[0].use()
+        self.meteors.append(MeteorStrike(pos[0], pos[1], self.meteor_picture))
+        self.play_sound("whistle")
+
+    def change_target_mode(self):
+        """T: the chosen tower aims at the next kind of monster (First -> Last -> Strongest -> Closest)."""
+        tower = self.selected
+        if tower not in self.player.towers or tower.kind == "Support":
+            return
+        number = TARGET_MODES.index(tower.target_mode)
+        tower.target_mode = TARGET_MODES[(number + 1) % len(TARGET_MODES)]
+        self.player.texts.append(FloatingText(tower.x, tower.y - 60, "Target: " + tower.target_mode, WHITE, 22, 45))
+        self.play_sound("pick")
+
+    # ----- Drawing the extras -----
+    def draw_hover_range(self):
+        """Pointing at a tower shows its range faintly (without clicking it)."""
+        if self.dragging is not None or self.aiming:
+            return
+        mouse = get_mouse_position()
+        for tower in self.player.towers:
+            if tower is not self.selected and tower.is_clicked(mouse):
+                radius = int(tower.get_range())
+                circle = pygame.Surface((radius * 2, radius * 2), pygame.SRCALPHA)
+                pygame.draw.circle(circle, (255, 255, 255, 35), (radius, radius), radius)
+                pygame.draw.circle(circle, (255, 255, 255, 120), (radius, radius), radius, 2)
+                self.screen.blit(circle, (tower.x - radius, tower.y - radius))
+
+    def draw_screen_edges(self):
+        """Red edges when you lose health (and pulsing at low health), blue edges for Frost Nova."""
+        strength = self.red_flash / 30
+        if self.player.health <= LOW_HEALTH and not self.is_finished():
+            pulse = 0.35 + 0.25 * math.sin(pygame.time.get_ticks() / 160)
+            strength = max(strength, pulse)
+        if strength > 0:
+            self.red_vignette.set_alpha(int(255 * min(strength, 1)))
+            self.screen.blit(self.red_vignette, (0, 0))
+        if self.blue_flash > 0:
+            self.blue_vignette.set_alpha(int(255 * self.blue_flash / 40))
+            self.screen.blit(self.blue_vignette, (0, 0))
+
+    def draw_target_mode(self):
+        """Under the chosen tower: what it aims at, and that T changes it."""
+        tower = self.selected
+        if tower in self.player.towers and tower.kind != "Support":
+            draw_pixel_text(self.screen, "Aims at: " + tower.target_mode + "  (T)", 18, WHITE, (tower.x, tower.y + 48))
+
+    def draw_boss_bar(self, board):
+        """While a Boss is on the map: a big health bar across the top, with a skull."""
+        boss = None
+        for monster in board.monsters:
+            if monster.kind == "Boss":
+                boss = monster
+        if boss is None:
+            if self.boss_warning > 0 and (self.boss_warning // 15) % 2 == 0:
+                draw_pixel_text(self.screen, "A BOSS APPROACHES!", 56, HEALTH_RED, (WIDTH // 2, 250))
+            if self.boss_defeated_timer > 0:
+                draw_pixel_text(self.screen, "BOSS DEFEATED!", 64, YELLOW, (WIDTH // 2, 250))
+            return
+        if self.boss_warning > 0 and (self.boss_warning // 15) % 2 == 0:
+            draw_pixel_text(self.screen, "A BOSS APPROACHES!", 56, HEALTH_RED, (WIDTH // 2, 250))
+        bar = pygame.Rect(WIDTH // 2 - 230, HUD_HEIGHT + 14, 460, 22)
+        draw_pixel_panel(self.screen, bar.inflate(12, 12), (40, 10, 50, 220))
+        pygame.draw.rect(self.screen, (60, 20, 70), bar)
+        filled = int(bar.width * max(boss.health, 0) / boss.max_health)
+        pygame.draw.rect(self.screen, SHOCKWAVE_COLOUR, (bar.x, bar.y, filled, bar.height))
+        pygame.draw.rect(self.screen, (230, 190, 255), (bar.x, bar.y, filled, 5))
+        self.screen.blit(self.skull_icon, self.skull_icon.get_rect(center=(bar.x - 26, bar.centery)))
+        draw_pixel_text(self.screen, "BOSS", 22, WHITE, bar.center)
+
+    def draw_abilities(self):
+        mouse = get_mouse_position()
+        for number in range(len(self.abilities)):
+            ability = self.abilities[number]
+            selected = number == 0 and self.aiming
+            ability.draw(self.screen, ability.rect.collidepoint(mouse), selected)
+            if ability.rect.collidepoint(mouse):
+                draw_pixel_text(self.screen, ability.name, 20, WHITE, (ability.rect.centerx + 40, ability.rect.y - 16))
+
+    def draw_meteor_aim(self):
+        """While aiming the meteor: a red target circle follows the mouse."""
+        mouse = get_mouse_position()
+        draw_range_circle(self.screen, mouse[0], mouse[1], METEOR_RADIUS, (255, 70, 40))
+        pygame.draw.line(self.screen, (255, 70, 40), (mouse[0] - 12, mouse[1]), (mouse[0] + 12, mouse[1]), 2)
+        pygame.draw.line(self.screen, (255, 70, 40), (mouse[0], mouse[1] - 12), (mouse[0], mouse[1] + 12), 2)
+        draw_pixel_text(self.screen, "Click to drop the meteor - right click cancels", 20, WHITE,
+                        (mouse[0], mouse[1] + METEOR_RADIUS + 16))
+
+    def get_preview_rect(self):
+        """Where the next-wave panel goes: just left of the wave button (None when there is no next wave)."""
+        if not self.waves.has_more_waves() and not self.wave_is_running():
+            return None
+        right = self.wave_button.rect.x - 12
+        y = HEIGHT - 80
+        if TEST_BUTTONS:
+            y = SPAWN_BUTTON_Y - 76         # (above the spawn buttons in dev_mode.py)
+        return pygame.Rect(right - 400, y, 400, 66)
+
+    def draw_wave_preview(self):
+        """Between waves: what is coming next (a picture and how many of each), with warnings.
+        During a wave: how many monsters are left."""
+        rect = self.get_preview_rect()
+        if rect is None or self.is_finished():
+            return
+        draw_pixel_panel(self.screen, rect, (25, 18, 40, 220))
+        if self.wave_is_running():
+            left = len(self.waves.queue) + len(self.player.monsters)
+            if left == 1:
+                words = " monster left"
+            else:
+                words = " monsters left"
+            draw_pixel_text(self.screen, "Wave " + str(self.waves.wave_number) + ":  " + str(left) + words,
+                            24, WHITE, rect.center)
+            return
+        draw_pixel_text(self.screen, "NEXT", 18, (200, 200, 230), (rect.x + 30, rect.y + 20))
+        draw_pixel_text(self.screen, str(self.waves.wave_number + 1), 30, WHITE, (rect.x + 30, rect.y + 44))
+        x = rect.x + 72
+        counts = self.get_next_wave_counts()
+        has_flyers = False
+        has_boss = False
+        for name, count in counts:
+            icon = self.preview_icons[name]
+            self.screen.blit(icon, icon.get_rect(midbottom=(x + 22, rect.y + 44)))
+            draw_pixel_text(self.screen, "x" + str(count), 18, WHITE, (x + 22, rect.y + 54))
+            x = x + 54
+            if name == "Flyer":
+                has_flyers = True
+            if name == "Boss":
+                has_boss = True
+        # Warnings: Flyers but none of your towers can hit the air
+        can_hit_air = False
+        for tower in self.player.towers:
+            if "Air" in tower.stats["targets"]:
+                can_hit_air = True
+        warning = ""
+        if has_boss:
+            warning = "BOSS WAVE!"
+        elif has_flyers and not can_hit_air:
+            warning = "Flyers! Build an Air tower"
+        if warning != "" and (pygame.time.get_ticks() // 400) % 2 == 0:
+            draw_pixel_text(self.screen, warning, 20, HEALTH_RED, (rect.centerx, rect.y - 14))
+
+    def draw_combo(self):
+        """A combo counter when you defeat 3 or more monsters quickly one after another."""
+        if self.combo < 3:
+            return
+        size = 34 + self.combo_pop * 2
+        if self.combo >= 10:
+            text = "x" + str(self.combo) + " MAYHEM!"
+            colour = (255, 90, 200)
+        else:
+            text = "x" + str(self.combo) + " COMBO"
+            colour = YELLOW
+        draw_pixel_text(self.screen, text, size, colour, (WIDTH // 2 - 90, HEIGHT - 120))
+
+    def draw_help_card(self):
+        """The controls, shown at the start of a game (and when H is pressed)."""
+        if self.help_timer <= 0:
+            return
+        rect = pygame.Rect(WIDTH // 2 - 290, 220, 580, 290)
+        alpha = 255
+        if self.help_timer < 30:
+            alpha = int(255 * self.help_timer / 30)
+        panel = pygame.Surface((rect.width, rect.height), pygame.SRCALPHA)
+        draw_pixel_panel(panel, pygame.Rect(0, 0, rect.width, rect.height), (18, 12, 30, 250))
+        draw_pixel_text(panel, "CONTROLS", 36, YELLOW, (rect.width // 2, 28))
+        lines = [("1 - 8", "Pick a defence, click to build"), ("Right click", "Cancel"),
+                 ("Space", "Start wave / call it early"), ("F", "Fast forward"),
+                 ("Q  W  E", "Meteor, Frost Nova, Bounty"), ("T", "Change what a tower aims at"),
+                 ("P", "Pause"), ("D", "Damage numbers on/off"), ("H", "Show / hide this")]
+        y = 66
+        for keys, meaning in lines:
+            draw_pixel_text(panel, keys, 20, YELLOW, (110, y))
+            words = make_pixel_text(meaning, 20, WHITE)
+            panel.blit(words, words.get_rect(midleft=(200, y)))
+            y = y + 25
+        panel.set_alpha(alpha)
+        self.screen.blit(panel, rect)
+
+    def get_stars(self):
+        """0-3 stars: winning gets 1-3 depending on the health left; losing gets 0-2 depending on how far
+        through the waves you got."""
+        if self.player_won():
+            if self.player.health >= 80:
+                return 3
+            if self.player.health >= 40:
+                return 2
+            return 1
+        return min(2, self.waves.wave_number * 3 // len(WAVES))
+
+    def get_mvp(self):
+        """The tower that defeated the most monsters (None if no tower defeated any)."""
+        best = None
+        for tower in self.player.towers:
+            if tower.defeated > 0 and (best is None or tower.defeated > best.defeated):
+                best = tower
+        return best
+
+    def make_almanac_frames(self):
+        """The walking pictures for the Almanac, made smaller once (not every frame)."""
+        self.almanac_frames = {}
+        for name in MONSTER_TYPES:
+            frames = []
+            for frame in self.monster_animations[name]["right"]:
+                frames.append(fit_picture(frame, 130, 120))
+            self.almanac_frames[name] = frames
+
+    def draw_almanac(self):
+        """A card for every monster (walking on the spot, with its health, speed and what it does) and every
+        defence (with its cost, range, damage and what it hits)."""
+        if self.almanac_frames is None:
+            self.make_almanac_frames()
+        self.screen.blit(self.menu_background, (0, 0))
+        self.screen.blit(self.dark_shade, (0, 0))
+        draw_pixel_text(self.screen, "MONSTER ALMANAC", 52, YELLOW, (WIDTH // 2, 34))
+
+        x = 22
+        for name in MONSTER_TYPES:
+            details = MONSTER_TYPES[name]
+            card = pygame.Rect(x, 64, 196, 282)
+            draw_pixel_panel(self.screen, card, (40, 28, 60, 230))
+            frames = self.almanac_frames[name]
+            frame = frames[(self.almanac_timer // 4) % len(frames)]
+            self.screen.blit(frame, frame.get_rect(midbottom=(card.centerx, card.y + 140 - details["fly_height"] // 2)))
+            draw_pixel_text(self.screen, name, 28, WHITE, (card.centerx, card.y + 160))
+            # Health and speed as bars (compared with the strongest / fastest monster)
+            self.draw_stat_bar(card.x + 14, card.y + 184, "HP", details["health"], 2000, HEALTH_RED)
+            self.draw_stat_bar(card.x + 14, card.y + 204, "SPD", details["speed"], 4, (120, 210, 255))
+            y = card.y + 228
+            for line in wrap_text(MONSTER_NOTES[name], 26):
+                text = get_font(18).render(line, True, (220, 220, 230))
+                self.screen.blit(text, text.get_rect(center=(card.centerx, y)))
+                y = y + 15
+            x = x + 206
+
+        x = 25
+        for name in MENU_ORDER:
+            stats = TOWER_TYPES[name]
+            card = pygame.Rect(x, 356, 145, 228)
+            draw_pixel_panel(self.screen, card, (28, 40, 60, 230))
+            icon = fit_picture(self.icons[name], 90, 90)
+            self.screen.blit(icon, icon.get_rect(center=(card.centerx, card.y + 55)))
+            draw_pixel_text(self.screen, name, 24, WHITE, (card.centerx, card.y + 112))
+            lines = ["Cost " + str(stats["cost"])]
+            if stats["range"] > 0:
+                lines.append("Range " + str(stats["range"]) + " m")
+            if stats["damage"] > 0:
+                lines.append("Damage " + str(stats["damage"]))
+            lines.append("Hits " + stats["targets"])
+            y = card.y + 138
+            for line in lines:
+                text = get_font(20).render(line, True, (220, 220, 230))
+                self.screen.blit(text, text.get_rect(center=(card.centerx, y)))
+                y = y + 20
+            x = x + 155
+        self.back_button.draw(self.screen, can_hover=not self.show_quit_popup)
+
+    def draw_stat_bar(self, x, y, label, value, most, colour):
+        """A small labelled bar showing value out of most (used in the Almanac)."""
+        draw_pixel_text(self.screen, label, 16, (200, 200, 220), (x + 16, y + 6))
+        pygame.draw.rect(self.screen, (22, 14, 30), (x + 36, y, 130, 12))
+        width = int(126 * min(value / most, 1))
+        pygame.draw.rect(self.screen, colour, (x + 38, y + 2, width, 8))
 
     def quit(self):
         pygame.quit()
@@ -243,5 +4395,3 @@ class Game:
 
 if __name__ == "__main__":
     Game().run()
-
-bg_path = os.path.join(BASE_DIR, "assets", "Backgrounds", "background.png")
