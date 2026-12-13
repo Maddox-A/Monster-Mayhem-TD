@@ -1145,9 +1145,70 @@ class Barrier:
         self.picture = picture
         self.health = BARRIER_HEALTH
         self.spent = TOWER_TYPES["Barrier"]["cost"]     # crystals spent on it (for selling)
+        self.cooldown = 0                   # frames until it can lash out again (change 180)
+        self.attack_timer = 0               # frames left of the lashing animation
+        self.target_point = (x, y)          # where the last lash went (towards the monster)
+
+    def update(self, monsters):
+        """Change 180: the barrier fights back. A ground monster close to it (from any side) gets lashed by the
+        barbed wire for BARRIER_DAMAGE every BARRIER_ATTACK_DELAY frames. Flyers fly over it and aren't touched."""
+        if self.cooldown > 0:
+            self.cooldown = self.cooldown - 1
+        if self.attack_timer > 0:
+            self.attack_timer = self.attack_timer - 1
+        if self.cooldown > 0:
+            return
+        nearest = None
+        nearest_distance = BARRIER_REACH
+        for monster in monsters:
+            if monster.is_flying() or monster.just_defeated:
+                continue
+            distance = distance_between(self.x, self.y, monster.x, monster.y)
+            if distance <= nearest_distance:
+                nearest = monster
+                nearest_distance = distance
+        if nearest is not None:
+            nearest.take_damage(BARRIER_DAMAGE)
+            nearest.flash_timer = HIT_FLASH_FRAMES
+            self.cooldown = BARRIER_ATTACK_DELAY
+            self.attack_timer = BARRIER_ATTACK_FRAMES
+            self.target_point = (nearest.x, nearest.y - 18)
+
+    def draw_lash(self, surface):
+        """The attack animation: 3 jagged barbed-wire lines whip from the barrier towards the monster (whichever
+        side it is on), with sparks at the end, and the barrier shakes."""
+        if self.attack_timer <= 0:
+            return
+        progress = 1 - self.attack_timer / BARRIER_ATTACK_FRAMES        # 0 at the start of the lash, 1 at the end
+        start = (self.x, self.y - 6)
+        dx = self.target_point[0] - start[0]
+        dy = self.target_point[1] - start[1]
+        length = max(1.0, math.sqrt(dx * dx + dy * dy))
+        side_x = -dy / length               # a direction at right angles to the lash (for the zig-zag)
+        side_y = dx / length
+        reach = min(1.0, progress * 3)      # the wire shoots out in the first third, then stays
+        for line in range(3):
+            points = [start]
+            pieces = 6
+            for piece in range(1, pieces + 1):
+                along = piece / pieces * reach
+                wobble = math.sin(piece * 2.3 + line * 2 + progress * 12) * 9 * (1 - progress) * (1 if piece < pieces else 0)
+                points.append((start[0] + dx * along + side_x * wobble, start[1] + dy * along + side_y * wobble))
+            pygame.draw.lines(surface, (25, 20, 30), False, points, 5)
+            pygame.draw.lines(surface, (190, 190, 200), False, points, 2)
+        end = (start[0] + dx * reach, start[1] + dy * reach)
+        for spark in range(4):
+            angle = spark * 1.57 + progress * 6
+            pygame.draw.line(surface, YELLOW, end, (end[0] + math.cos(angle) * 9, end[1] + math.sin(angle) * 9), 2)
 
     def draw(self, surface):
-        surface.blit(self.picture, self.picture.get_rect(center=(self.x, self.y)))
+        shake_x = 0
+        shake_y = 0
+        if self.attack_timer > 0:
+            shake_x = (self.attack_timer % 3) - 1               # a little rattle while it lashes out
+            shake_y = ((self.attack_timer + 1) % 3) - 1
+        surface.blit(self.picture, self.picture.get_rect(center=(self.x + shake_x, self.y + shake_y)))
+        self.draw_lash(surface)
         if self.health < BARRIER_HEALTH:
             pygame.draw.rect(surface, BLACK, (self.x - 26, self.y - 46, 52, 8))
             width = int(50 * self.health / BARRIER_HEALTH)
@@ -1304,6 +1365,8 @@ class Board:
 
         for spike in self.spikes:
             spike.update(self.monsters)
+        for barrier in self.barriers:
+            barrier.update(self.monsters)           # (barriers fight back - change 180)
 
         # Monsters defeated this frame are removed for good, and a defeated Splitter splits into Splitlings
         # (the Splitters are found first and split afterwards, so the list isn't changed while looping over it)
