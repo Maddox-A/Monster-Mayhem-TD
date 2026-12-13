@@ -2703,11 +2703,9 @@ class Game:
         return pygame.Rect(WIDTH - MENU_WIDTH, HUD_HEIGHT, MENU_WIDTH, HEIGHT - HUD_HEIGHT)
 
     def get_tab_rect(self):
-        """The small tab that opens and closes the menu."""
-        if self.menu_open:
-            return pygame.Rect(WIDTH - MENU_WIDTH - 30, HUD_HEIGHT + 20, 30, 70)
-        else:
-            return pygame.Rect(WIDTH - 30, HUD_HEIGHT + 20, 30, 70)
+        """Change 166: the menu can't be hidden any more, so there is no tab. This is an empty rectangle off the
+        screen (so the code that checks "is the mouse on the tab?" still works and always says no)."""
+        return pygame.Rect(-100, -100, 0, 0)
 
     def get_card_rect(self, number):
         """The box for defence number 0-7 in the menu (2 columns, 4 rows)."""
@@ -2814,12 +2812,6 @@ class Game:
         return best
 
     def handle_build_click(self, pos):
-        # 1. The tab opens / closes the menu
-        if self.get_tab_rect().collidepoint(pos):
-            self.menu_open = not self.menu_open
-            self.move_test_buttons()
-            return
-
         # 2. Pick up a defence from the menu (only if you can afford it)
         if self.menu_open:
             for number in range(len(self.get_menu_order())):
@@ -4054,20 +4046,6 @@ class Game:
 
     def draw_build_menu(self):
         mouse = get_mouse_position()
-
-        # The tab (always visible): ">" hides the menu, "<" opens it
-        tab = self.get_tab_rect()
-        if tab.collidepoint(mouse):
-            tab_colour = GREY
-        else:
-            tab_colour = DARK_GREY
-        pygame.draw.rect(self.screen, tab_colour, tab, border_top_left_radius=10, border_bottom_left_radius=10)
-        if self.menu_open:
-            draw_text(self.screen, ">", 38, WHITE, tab.center)     # (38, not 40: 40+ is drawn doubled and blurs)
-        else:
-            draw_text(self.screen, "<", 38, WHITE, tab.center)
-        if not self.menu_open:
-            return
 
         panel = self.get_menu_rect()
         panel_surface = pygame.Surface((panel.width, panel.height), pygame.SRCALPHA)
