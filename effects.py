@@ -172,6 +172,10 @@ class SoundBank:
         self.sounds = {}
         self.last_played = {}           # when each sound was last played (so 20 towers firing isn't deafening)
         self.music_parts = []           # the bass, tune and drums loops - played together on 3 channels
+        self.layer_parts = []           # change 176: 4 more loops that fade in as the waves go on (channels 3-6)...
+        self.support_parts = []         # ...and 5 for the Support tower's own music (channels 7-11)
+        self.layer_volume = []          # how loud each layer is now (0 = silent) and where it is heading
+        self.layer_target = []
         self.music_playing = False
         self.working = True
         try:
@@ -181,12 +185,13 @@ class SoundBank:
             self.rate = settings[0]
             self.channels = settings[2]
             pygame.mixer.set_num_channels(32)
-            pygame.mixer.set_reserved(3)        # channels 0-2 are kept for the music
+            pygame.mixer.set_reserved(MUSIC_CHANNELS)   # channels 0-11 are kept for the music (change 176)
         except pygame.error:
             self.working = False                # no sound card: the game still works, just silently
             return
         self.make_sound_effects()
         self.make_music()
+        self.make_music_layers()
 
     def make_samples(self, parts, wave, volume):
         """Works out the samples of one sound. parts: list of (start pitch, end pitch, seconds) - the pitch
@@ -393,16 +398,140 @@ class SoundBank:
                 loop.append(0)
         self.add_music_part("music_drums", recipes["music_drums"], loop)
 
+    def make_layer(self, name, notes, seconds, wave, volume):
+        """One extra music loop (change 176). Loaded from SOUND_DIR if it was saved last time, otherwise worked out
+        and saved. Every layer is exactly 8 seconds long (the same as the main loops) so it always stays in time."""
+        recipe = [notes, wave, volume, seconds]
+        sound = self.load_saved(self.get_file_name(name, recipe))
+        if sound is None:
+            samples = self.make_loop(notes, seconds, wave, volume)
+            self.save(self.get_file_name(name, recipe), samples)
+            sound = pygame.mixer.Sound(buffer=samples.tobytes())
+        return sound
+
+    def make_drum_layer(self, name, hits, seconds, pitch_from, pitch_to, length, volume):
+        """An extra drum loop: hits is a list with 1 = a hit and 0 = nothing, each step lasts 'seconds'."""
+        recipe = [hits, seconds, pitch_from, pitch_to, length, volume]
+        sound = self.load_saved(self.get_file_name(name, recipe))
+        if sound is None:
+            hit = self.make_samples([(pitch_from, pitch_to, length)], "noise", volume)
+            step = int(seconds * self.rate) * self.channels
+            loop = array("h")
+            for beat in hits:
+                if beat == 1:
+                    loop.extend(hit)
+                    for number in range(step - len(hit)):
+                        loop.append(0)
+                else:
+                    for number in range(step):
+                        loop.append(0)
+            self.save(self.get_file_name(name, recipe), loop)
+            sound = pygame.mixer.Sound(buffer=loop.tobytes())
+        return sound
+
+    def make_music_layers(self):
+        """Change 176: the extra music. All of it is in A minor at the same speed as the main loop, built from the
+        notes of the same chords (Am - F - Dm - E), so it can never clash with it.
+        Wave layers (fade in at waves 10, 20, 30, 40): a kick drum, a quick arpeggio, a driving bass and a high
+        tune. Support tower layers (the Support tower's own happy music - it gets fuller with every upgrade):
+        a chime, bouncy notes, a clap beat, an encouraging tune and sparkles."""
+        chords = [[69, 72, 76], [65, 69, 72], [62, 65, 69], [64, 68, 71]]       # Am, F, Dm, E (E has a G#)
+        roots = [45, 41, 38, 40]
+        tune = [69, 0, 72, 0, 76, 74, 72, 0, 69, 0, 72, 0, 77, 76, 72, 0,
+                74, 0, 77, 0, 81, 79, 77, 74, 76, 0, 80, 0, 83, 0, 80, 76]
+        # ----- wave layers -----
+        kick = []
+        for beat in range(16):                                  # a kick drum every half second (16 x 0.5 s)
+            kick.append(1)
+            kick.append(0)
+        self.layer_parts = [self.make_drum_layer("layer_kick", kick, 0.25, 2500, 400, 0.09, 0.30)]
+        arp = []
+        for chord in chords:
+            for step in range(16):
+                arp.append(chord[[0, 1, 2, 1][step % 4]] + 12)
+        self.layer_parts.append(self.make_layer("layer_arp", arp, 0.125, "square", 0.03))
+        drive = []
+        for root in roots:
+            for step in range(16):
+                drive.append(root + 12 * (step % 2))
+        self.layer_parts.append(self.make_layer("layer_drive", drive, 0.125, "triangle", 0.30))
+        high = []
+        for note in tune:
+            if note == 0:
+                high.append(0)
+            else:
+                high.append(note + 12)
+        self.layer_parts.append(self.make_layer("layer_high", high, 0.25, "square", 0.03))
+        # ----- Support tower layers -----
+        chime = []
+        for chord in chords:
+            chime.extend([0, chord[0] + 12, 0, chord[1] + 12, 0, chord[0] + 12, 0, chord[2] + 12])
+        self.support_parts = [self.make_layer("support_chime", chime, 0.25, "triangle", 0.18)]
+        bounce = []
+        for chord in chords:
+            for step in range(16):
+                bounce.append(chord[[0, 2, 1, 2][step % 4]] + 24 if step % 2 == 0 else 0)
+        self.support_parts.append(self.make_layer("support_bounce", bounce, 0.125, "square", 0.025))
+        clap = []
+        for beat in range(32):
+            clap.append(0)
+            clap.append(1)
+        self.support_parts.append(self.make_drum_layer("support_clap", [x for x in clap[:64]], 0.125, 7000, 3500, 0.04, 0.10))
+        lead = []
+        for chord in chords:
+            lead.extend([chord[0] + 12, 0, chord[1] + 12, chord[2] + 12, chord[2] + 12, 0, chord[1] + 12, chord[0] + 12])
+        self.support_parts.append(self.make_layer("support_lead", lead, 0.25, "square", 0.035))
+        sparkle = []
+        for chord in chords:
+            for step in range(32):
+                sparkle.append(chord[step % 3] + 24 + 12 * (step % 2))
+        self.support_parts.append(self.make_layer("support_sparkle", sparkle, 0.0625, "triangle", 0.10))
+        self.layer_volume = [0.0] * (len(self.layer_parts) + len(self.support_parts))
+        self.layer_target = [0.0] * len(self.layer_volume)
+
+    def set_music_layers(self, wave_layers, support_layers):
+        """How many wave layers (0-4) and Support tower layers (0-5) should be playing. They fade in and out
+        (see fade_music_layers), so nothing changes suddenly."""
+        for number in range(len(self.layer_target)):
+            if number < len(self.layer_parts):
+                wanted = number < wave_layers
+            else:
+                wanted = (number - len(self.layer_parts)) < support_layers
+            if wanted:
+                self.layer_target[number] = 1.0
+            else:
+                self.layer_target[number] = 0.0
+
+    def fade_music_layers(self):
+        """Called every frame: moves each layer's volume a little towards where it should be (about 1.5 seconds)."""
+        if not self.working or not self.music_playing:
+            return
+        for number in range(len(self.layer_volume)):
+            if self.layer_volume[number] < self.layer_target[number]:
+                self.layer_volume[number] = min(self.layer_target[number], self.layer_volume[number] + 0.011)
+            elif self.layer_volume[number] > self.layer_target[number]:
+                self.layer_volume[number] = max(self.layer_target[number], self.layer_volume[number] - 0.011)
+            pygame.mixer.Channel(len(self.music_parts) + number).set_volume(self.layer_volume[number])
+
     def set_music(self, on):
-        """Starts or stops the music loop (on = True / False)."""
+        """Starts or stops the music loop (on = True / False). Every layer is started together (silent ones are
+        just at volume 0), which is what keeps them all exactly in time."""
         if not self.working:
             return
         if on and not self.music_playing:
             for number in range(len(self.music_parts)):
                 pygame.mixer.Channel(number).play(self.music_parts[number], loops=-1)
+            for number in range(len(self.layer_parts) + len(self.support_parts)):
+                if number < len(self.layer_parts):
+                    sound = self.layer_parts[number]
+                else:
+                    sound = self.support_parts[number - len(self.layer_parts)]
+                channel = pygame.mixer.Channel(len(self.music_parts) + number)
+                channel.set_volume(self.layer_volume[number])
+                channel.play(sound, loops=-1)
             self.music_playing = True
         elif not on and self.music_playing:
-            for number in range(len(self.music_parts)):
+            for number in range(len(self.music_parts) + len(self.layer_volume)):
                 pygame.mixer.Channel(number).stop()
             self.music_playing = False
 

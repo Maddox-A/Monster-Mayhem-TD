@@ -679,6 +679,8 @@ BOUNTY_COOLDOWN = 90 * FPS
 # they are saved for when they're really needed instead of being used every time they recharge
 ABILITY_MAX_USES = 3
 ARROW_PIXEL = 6                 # change 168: each square of the bouncing START arrow is this many pixels
+MUSIC_CHANNELS = 12              # change 176: channels 0-11 are only for the music (3 main loops, 4 wave layers, 5 Support layers)
+WAVES_PER_MUSIC_LEVEL = 10      # change 176: the music gets another layer every 10 waves
 HISTORY_LENGTH = 10             # change 175: how many past games the History screen remembers
 SAVE_SLOTS = 3                  # change 174: saved games for each map
 # What each hero power says when you hover over its button (change 167)

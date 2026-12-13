@@ -4916,6 +4916,25 @@ class Game:
         """The music plays (on every screen after the loading screen) while Music is switched on."""
         playing = self.music_on and self.state != "loading" and self.state != "fading"
         self.sounds.set_music(playing)
+        wave_layers = 0
+        support_layers = 0
+        if self.state == "playing":
+            wave_layers = min(len(self.sounds.layer_parts), self.waves.wave_number // WAVES_PER_MUSIC_LEVEL)
+            support_layers = self.get_support_music_level()
+        self.sounds.set_music_layers(wave_layers, support_layers)
+        self.sounds.fade_music_layers()
+
+    def get_support_music_level(self):
+        """Change 176: how many layers of the Support tower's own music play. 0 if the player has no Support
+        tower; 1 with one (the chime), then one more layer for every upgrade on the most upgraded Support tower
+        (so up to 5 layers - faster, fuller and more encouraging each time)."""
+        best = -1
+        for tower in self.player.towers:
+            if tower.kind == "Support" and len(tower.upgrades) > best:
+                best = len(tower.upgrades)
+        if best < 0:
+            return 0
+        return min(5, best + 1)
 
     def update_extras(self):
         """The countdown between waves, hero powers recharging, the meteors, achievements, the effects that
