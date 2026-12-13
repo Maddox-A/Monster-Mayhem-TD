@@ -63,7 +63,7 @@ CRYSTAL_IMAGE = os.path.join(ASSETS_DIR, "Crystal Image.png")
 HEALTH_BAR = (60, 10, 220, 30)      # x, y, width, height of the health bar
 HEALTH_RED = (220, 40, 40)          # the filled part of the health bar
 HEALTH_EMPTY = (60, 15, 15)         # the empty part (shows when health goes down)
-TEXT_OUTLINE = 2                    # how thick the black outline around HUD writing is, so it's readable on any map
+# (TEXT_OUTLINE was removed in change 162 - all writing is now pixel writing, which has its own outline)
 
 # Shown under the difficulty buttons on the map select screen
 DIFFICULTY_DESCRIPTIONS = {"Easy": "Perfect for new players",

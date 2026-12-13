@@ -201,22 +201,16 @@ def get_font(size):
 
 
 def draw_text(surface, text, size, colour, centre):
-    font = get_font(size)
-    text_surface = font.render(text, True, colour)
-    surface.blit(text_surface, text_surface.get_rect(center=centre))
+    """Writing with its middle at centre. Change 162: it is now the game's pixel writing (hard edges and a black
+    outline - see make_pixel_text in effects.py), so every screen that uses draw_text matches the pixel-art look.
+    It used to be smooth writing."""
+    draw_pixel_text(surface, text, size, colour, centre)
 
 
 def draw_outlined_text(surface, text, size, colour, centre):
-    """Writing with a black outline round it, so it can be read on top of any map."""
-    font = get_font(size)
-    outline = font.render(text, True, BLACK)
-    rect = outline.get_rect(center=centre)
-    # Draw the black writing slightly moved in every direction, then the coloured writing on top
-    for dx in (-TEXT_OUTLINE, 0, TEXT_OUTLINE):
-        for dy in (-TEXT_OUTLINE, 0, TEXT_OUTLINE):
-            if dx != 0 or dy != 0:
-                surface.blit(outline, rect.move(dx, dy))
-    surface.blit(font.render(text, True, colour), rect)
+    """Writing that can be read on top of any map. The pixel writing already has a black outline round it, so
+    (change 162) this is now the same as draw_text."""
+    draw_pixel_text(surface, text, size, colour, centre)
 
 
 # ---------- Button class ----------
@@ -3450,15 +3444,14 @@ class Game:
         can_hover = not self.show_help
 
         # Each option: the icon, with its name written to the right of it
-        label_font = pygame.font.Font(None, 40)
         for button in buttons_to_draw:
             button.draw(self.screen, can_hover=can_hover)
-            label = label_font.render(button.text, True, WHITE)
+            label = make_pixel_text(button.text, 40, WHITE)        # (pixel writing - change 163)
             self.screen.blit(label, (button.rect.right + 20, button.rect.centery - label.get_height() // 2))
 
         self.close_settings_button.draw(self.screen, can_hover=can_hover)
         self.save_button.draw(self.screen, can_hover=can_hover)
-        label = label_font.render(self.save_button.text, True, WHITE)
+        label = make_pixel_text(self.save_button.text, 40, WHITE)
         self.screen.blit(label, (self.save_button.rect.right + 15, self.save_button.rect.centery - label.get_height() // 2))
 
         if self.state == "playing":
@@ -3615,7 +3608,7 @@ class Game:
         if thing in self.player.towers:
             height = 300
         elif thing in self.player.spikes or thing in self.player.barriers:
-            height = 130
+            height = 150                            # (room for 2 lines - change 163)
         else:
             return None
         width = 340                                 # (wider for change 142: room for the tier boxes)
@@ -3677,8 +3670,7 @@ class Game:
         return thing.kind + " Tower"
 
     def draw_selected_info(self):
-        """The range circle and spikes / barrier info, then the box with the upgrades and Sell."""
-        self.draw_path_defence_info()
+        """The box with the stats, the upgrades and Sell (and, for spikes and barriers, their uses / health)."""
         panel = self.get_panel_rect()
         if panel is None:
             return
@@ -3687,7 +3679,6 @@ class Game:
         pygame.draw.rect(self.screen, (25, 25, 25), panel, border_radius=10)
         pygame.draw.rect(self.screen, WHITE, panel, 2, border_radius=10)
         draw_text(self.screen, self.get_tower_title(thing), 32, WHITE, (panel.centerx, panel.y + 22))
-        font = get_font(20)
         lines = []
         if thing in self.player.towers:
             if thing.kind == "Support":
@@ -3702,12 +3693,19 @@ class Game:
                              " px   " + str(round(shots, 1)) + " shots/s")
                 lines.append("Hits: " + thing.stats["targets"] + "     Defeated: " + str(thing.defeated))
         elif thing in self.player.spikes:
-            lines.append(str(thing.uses_left) + " uses left")
+            # (change 163: this used to float above the spikes, where the box covered it)
+            count = self.player.count_spikes_at(thing.x, thing.y)
+            if count > 1:
+                damage = count * TOWER_TYPES["Spikes"]["damage"]
+                lines.append(str(count) + " spikes here = " + str(damage) + " damage")
+                lines.append("This one: " + str(thing.uses_left) + " uses left")
+            else:
+                lines.append(str(thing.uses_left) + " uses left")
         else:
             lines.append("Health " + str(thing.health) + " / " + str(BARRIER_HEALTH))
         y = panel.y + 44
         for line in lines:
-            text = font.render(line, True, (220, 220, 220))
+            text = make_pixel_text(line, 20, (220, 220, 220))          # (pixel writing - change 163)
             self.screen.blit(text, text.get_rect(center=(panel.centerx, y + 10)))
             y = y + 22
 
@@ -3733,18 +3731,18 @@ class Game:
                 pygame.draw.rect(self.screen, colour, button, border_radius=8)
                 if not maxed and affordable:
                     pygame.draw.rect(self.screen, YELLOW, button, 2, border_radius=8)
-                name_text = get_font(24).render(upgrade["name"], True, WHITE)
+                name_text = make_pixel_text(upgrade["name"], 24, WHITE)
                 self.screen.blit(name_text, (button.x + 10, button.y + 8))
                 if maxed:
-                    price_text = get_font(22).render("MAX", True, (170, 255, 170))
+                    price_text = make_pixel_text("MAX", 22, (170, 255, 170))
                 elif affordable:
-                    price_text = get_font(24).render(str(upgrade["cost"]), True, YELLOW)
+                    price_text = make_pixel_text(str(upgrade["cost"]), 24, YELLOW)
                 else:
-                    price_text = get_font(24).render(str(upgrade["cost"]), True, RED)
+                    price_text = make_pixel_text(str(upgrade["cost"]), 24, RED)
                 self.screen.blit(price_text, (button.right - 10 - price_text.get_width(), button.y + 8))
-                description = get_font(19).render(upgrade["description"], True, (200, 200, 200))
+                description = make_pixel_text(upgrade["description"], 19, (200, 200, 200))
                 if description.get_width() > button.width - 20:      # too long to fit: use smaller writing
-                    description = get_font(16).render(upgrade["description"], True, (200, 200, 200))
+                    description = make_pixel_text(upgrade["description"], 17, (200, 200, 200))
                 self.screen.blit(description, (button.x + 10, button.y + 38))
                 # The tier boxes
                 for box_tier in range(len(path)):
@@ -4052,23 +4050,6 @@ class Game:
         else:
             draw_pixel_text(self.screen, "H Help   P Pause   Esc Menu", 20, (210, 210, 210), (1120, 25))
 
-    def draw_path_defence_info(self):
-        """Extra info over spikes and barriers when they're selected."""
-        if self.selected in self.spikes:
-            count = self.player.count_spikes_at(self.selected.x, self.selected.y)
-            if count > 1:
-                # On top of other spikes: how much a monster walking over this spot takes altogether
-                damage = count * TOWER_TYPES["Spikes"]["damage"]
-                text = f"{count} spikes here = {damage} damage"
-                draw_text(self.screen, text, 26, WHITE, (self.selected.x, self.selected.y - 62))
-                text = f"This one: {self.selected.uses_left} uses left"
-            else:
-                text = f"{self.selected.uses_left} uses left"
-            draw_text(self.screen, text, 26, WHITE, (self.selected.x, self.selected.y - 38))
-        if self.selected in self.barriers:
-            text = f"{self.selected.health} / {BARRIER_HEALTH}"
-            draw_text(self.screen, text, 26, WHITE, (self.selected.x, self.selected.y - 60))
-
     def draw_build_menu(self):
         mouse = get_mouse_position()
 
@@ -4080,9 +4061,9 @@ class Game:
             tab_colour = DARK_GREY
         pygame.draw.rect(self.screen, tab_colour, tab, border_top_left_radius=10, border_bottom_left_radius=10)
         if self.menu_open:
-            draw_text(self.screen, ">", 40, WHITE, tab.center)
+            draw_text(self.screen, ">", 38, WHITE, tab.center)     # (38, not 40: 40+ is drawn doubled and blurs)
         else:
-            draw_text(self.screen, "<", 40, WHITE, tab.center)
+            draw_text(self.screen, "<", 38, WHITE, tab.center)
         if not self.menu_open:
             return
 
@@ -4139,7 +4120,6 @@ class Game:
         else:
             title = name + " Tower"
         draw_text(self.screen, title, 34, WHITE, (box.centerx, box.y + 22))
-        font = get_font(24)
         lines = [f"Cost: {stats['cost']} crystals"]
         if name == "Mine":
             lines.append(f"+{MINE_INCOME} crystals after every wave")
@@ -4151,10 +4131,10 @@ class Game:
             lines.append(line)
         y = box.y + 50
         for line in lines:
-            self.screen.blit(font.render(line, True, WHITE), (box.x + 14, y))
+            self.screen.blit(make_pixel_text(line, 24, WHITE), (box.x + 14, y))     # (pixel writing - change 163)
             y = y + 24
         if self.crystals < stats["cost"]:
-            self.screen.blit(font.render("Not enough crystals!", True, RED), (box.x + 14, y + 4))
+            self.screen.blit(make_pixel_text("Not enough crystals!", 24, RED), (box.x + 14, y + 4))
 
     def draw_dragged(self):
         """The defence following the mouse: grey = can place, red = can't."""
@@ -5027,7 +5007,7 @@ class Game:
             self.draw_stat_bar(card.x + 14, card.y + 204, "SPD", details["speed"], 4, (120, 210, 255))
             y = card.y + 228
             for line in wrap_text(MONSTER_NOTES[name], 26):
-                text = get_font(18).render(line, True, (220, 220, 230))
+                text = make_pixel_text(line, 18, (220, 220, 230))     # (pixel writing - change 163)
                 self.screen.blit(text, text.get_rect(center=(card.centerx, y)))
                 y = y + 15
             x = x + 206
@@ -5048,7 +5028,7 @@ class Game:
             lines.append("Hits " + stats["targets"])
             y = card.y + 138
             for line in lines:
-                text = get_font(20).render(line, True, (220, 220, 230))
+                text = make_pixel_text(line, 20, (220, 220, 230))
                 self.screen.blit(text, text.get_rect(center=(card.centerx, y)))
                 y = y + 20
             x = x + 155
