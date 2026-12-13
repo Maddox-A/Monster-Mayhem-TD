@@ -1711,6 +1711,8 @@ def make_ripple_tile(direction):
             pieces = [(0, 0), (0, 1), (0, 2)]           # a short line going straight down
         elif direction == "across":
             pieces = [(0, 0), (1, 0)]                   # a tiny flat line, like a ripple on still pond water
+        elif direction == "down-right":
+            pieces = [(0, 0), (1, 0), (2, 1)]           # a short line going down-right (the flipped river)
         else:
             pieces = [(0, 0), (-1, 0), (-2, 1)]         # a short line going down-left, along the river
         for (px, py) in pieces:
@@ -5014,7 +5016,7 @@ class Game:
         """Loads the achievements, best waves, coins, things bought in the Store and the loadout from SAVE_FILE.
         Validation: a missing, broken or edited file just gives a fresh save instead of crashing."""
         data = {"achievements": [], "best_waves": {}, "coins": 0, "owned": [], "loadout": list(DEFAULT_LOADOUT),
-                "slots": {}, "history": [], "hide_tutorial_prompt": False}
+                "slots": {}, "history": [], "hide_tutorial_prompt": False, "map_layout": MAP_LAYOUT}
         try:
             with open(SAVE_FILE, "r") as file:
                 loaded = json.load(file)
@@ -5047,7 +5049,9 @@ class Game:
                 if self.is_valid_history_entry(entry) and len(data["history"]) < HISTORY_LENGTH:
                     data["history"].append(entry)
         # Change 174: the saved games - 3 slots for each map; any slot that isn't a valid saved game is emptied
-        if "slots" in loaded and isinstance(loaded["slots"], dict):
+        # (change 186: and games saved on an older version of the maps are thrown away - the maps moved, so the
+        # towers in them would be in the wrong places)
+        if loaded.get("map_layout") == MAP_LAYOUT and "slots" in loaded and isinstance(loaded["slots"], dict):
             for key in loaded["slots"]:
                 slots = loaded["slots"][key]
                 if key in ["0", "1", "2"] and isinstance(slots, list) and len(slots) == SAVE_SLOTS:
