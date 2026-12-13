@@ -1001,9 +1001,15 @@ class Tower:
         aim = target.get_body_centre()
         pygame.draw.line(surface, self.stats["shot_colour"], gun_end, (int(aim[0]), int(aim[1])), 3)
 
+    def get_click_middle(self):
+        """The middle of the part of the tower you click on (a little above its base)."""
+        return (self.x, self.y - 8)
+
     def is_clicked(self, pos):
-        """True if the mouse position is on this tower's base."""
-        return distance_between(pos[0], pos[1] + 10, self.x, self.y) <= BASE_RADIUS + 10
+        """True if the mouse position is on this tower. Change 149: a smaller circle (TOWER_CLICK_RADIUS, was
+        34 pixels) so towers built close together don't cover each other."""
+        middle = self.get_click_middle()
+        return distance_between(pos[0], pos[1], middle[0], middle[1]) <= TOWER_CLICK_RADIUS
 
 
 class SniperTower(Tower):
@@ -1045,9 +1051,14 @@ class SniperTower(Tower):
         pygame.draw.circle(surface, YELLOW, gun_end, 5)
         pygame.draw.circle(surface, WHITE, gun_end, 2)
 
+    def get_click_middle(self):
+        return (self.x, self.y - SNIPER_CLICK_HEIGHT // 2)
+
     def is_clicked(self, pos):
-        """The Sniper is tall, so clicking anywhere on the watchtower picture counts."""
-        area = pygame.Rect(self.x - 30, self.y - SNIPER_GROUND_Y, 60, SNIPER_GROUND_Y + 15)
+        """The Sniper is tall: clicking the bottom part of the watchtower counts. Change 149: it used to be the
+        whole picture (60 pixels wide, 131 tall), which covered the towers just above and beside it."""
+        area = pygame.Rect(self.x - SNIPER_CLICK_WIDTH // 2, self.y - SNIPER_CLICK_HEIGHT,
+                           SNIPER_CLICK_WIDTH, SNIPER_CLICK_HEIGHT + 12)
         return area.collidepoint(pos)
 
 
@@ -2759,13 +2770,24 @@ class Game:
                 return
 
         # 3. Click something placed to show its range / info, click anywhere else to hide it
-        self.selected = None
-        for tower in self.towers:
-            if tower.is_clicked(pos):
-                self.selected = tower
+        self.selected = self.get_tower_at(pos)
         for thing in self.spikes + self.barriers:
             if distance_between(pos[0], pos[1], thing.x, thing.y) <= PATH_RADIUS + 10:
                 self.selected = thing
+
+    def get_tower_at(self, pos):
+        """The player's tower the mouse is on, or None. If it is on more than one (towers built very close
+        together), the one whose middle is closest to the mouse is picked (change 149) - a linear search."""
+        best = None
+        best_distance = 0
+        for tower in self.towers:
+            if tower.is_clicked(pos):
+                middle = tower.get_click_middle()
+                distance = distance_between(pos[0], pos[1], middle[0], middle[1])
+                if best is None or distance < best_distance:
+                    best = tower
+                    best_distance = distance
+        return best
 
     def drop(self, pos):
         name = self.dragging
@@ -4409,6 +4431,10 @@ class Game:
         """Pointing at a tower shows its range faintly (without clicking it)."""
         if self.dragging is not None or self.aiming:
             return
+        # Change 147: not while a defence is chosen - only the chosen one's range shows, so it's clear which
+        # tower the upgrade box is for
+        if self.selected is not None:
+            return
         mouse = get_mouse_position()
         # Not when the mouse is on something drawn on top of the map (change 140): the chosen tower's box (with the
         # upgrades), the top bar, the side menu or a button - the tower underneath is hidden, so it isn't pointed at
@@ -4417,8 +4443,9 @@ class Game:
             return
         if mouse[1] < HUD_HEIGHT or self.is_under_buttons(pygame.Rect(mouse[0], mouse[1], 1, 1)):
             return
-        for tower in self.player.towers:
-            if tower is not self.selected and tower.is_clicked(mouse):
+        tower = self.get_tower_at(mouse)        # (only the one tower the mouse is on - change 149)
+        if tower is not None:
+            if tower is not self.selected:
                 radius = int(tower.get_range())
                 circle = pygame.Surface((radius * 2, radius * 2), pygame.SRCALPHA)
                 pygame.draw.circle(circle, (255, 255, 255, 35), (radius, radius), radius)
@@ -4426,11 +4453,10 @@ class Game:
                 self.screen.blit(circle, (tower.x - radius, tower.y - radius))
 
     def draw_screen_edges(self):
-        """Red edges when you lose health (and pulsing at low health), blue edges for Frost Nova."""
+        """Red edges for a moment when you lose health, blue edges for Frost Nova.
+        (Change 146: the red edges no longer stay on and pulse at low health - a tester found it distracting.
+        The heartbeat sound still warns you.)"""
         strength = self.red_flash / 30
-        if self.player.health <= LOW_HEALTH and not self.is_finished():
-            pulse = 0.35 + 0.25 * math.sin(pygame.time.get_ticks() / 160)
-            strength = max(strength, pulse)
         if strength > 0:
             self.red_vignette.set_alpha(int(255 * min(strength, 1)))
             self.screen.blit(self.red_vignette, (0, 0))

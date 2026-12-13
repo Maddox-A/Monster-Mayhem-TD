@@ -589,6 +589,10 @@ SNIPER_GROUND_X = 39            # middle of the stone base (the point that stand
 SNIPER_GROUND_Y = 116
 SNIPER_RIFLE_HEIGHT = 93        # the rifle turns on its mount this far above the ground point
 SNIPER_BARREL_LENGTH = 42       # from the rifle's turning point to the end of the barrel
+# Where you click to choose a tower (change 149: smaller, so towers built close together don't cover each other)
+TOWER_CLICK_RADIUS = 20         # a circle around the middle of the tower (was 34)
+SNIPER_CLICK_WIDTH = 32         # the Sniper: the bottom part of its watchtower (was the whole 60 x 131 picture)
+SNIPER_CLICK_HEIGHT = 56
 
 
 # ---------- Game feel, hero powers, achievements and saving (change 131) ----------
@@ -599,7 +603,7 @@ HIT_FLASH_FRAMES = 5            # a monster flashes white for this many frames w
 SHAKE_FADE = 0.85               # screen shake gets this much smaller every frame
 WAVE_COUNTDOWN = 20 * FPS       # after wave 1, the next wave starts by itself after 20 seconds...
 EARLY_BONUS_PER_SECOND = 2      # ...or start it early for 2 crystals for every second left
-LOW_HEALTH = 30                 # at or below this health the screen pulses red and a heartbeat plays
+LOW_HEALTH = 30                 # at or below this health a heartbeat plays (change 146: no more red edges)
 COMBO_TIME = 90                 # defeat another monster within 1.5 seconds to keep a combo going
 METEOR_RADIUS = 90              # Meteor Strike: how big the explosion is...
 METEOR_DAMAGE = 300             # ...how much damage it does to every monster in it...
