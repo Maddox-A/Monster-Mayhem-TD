@@ -504,6 +504,11 @@ POISON_TIME = 180               # frames a monster stays poisoned (3 seconds)
 POISON_TICK = 15                # poison does 1 damage every 15 frames
 SPLASH_RADIUS = 30              # size of the splash explosion
 SPIKE_USES = 10                 # spikes disappear after 10 monsters
+# Spikes can be stacked (change 139): a spike dropped onto spikes already on the path joins their pile, so a
+# monster walking over a pile of 5 takes 5 spikes' damage (and each spike in the pile uses up 1 of its uses)
+SPIKE_STACK_DISTANCE = 32       # a new spike this close to a pile joins it (any closer used to be "no room")
+SPIKES_MAX_STACK = 10           # the most spikes in one pile
+SPIKE_PILE_STEP = 3             # each spike in a pile is drawn this many pixels higher, so it looks like a heap
 BARRIER_HEALTH = 300
 # (each monster's own health is in MONSTER_TYPES in settings.py)
 

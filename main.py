@@ -1057,8 +1057,9 @@ class Spikes:
                 self.monsters_on_it.remove(monster)
                 self.uses_left = self.uses_left - 1                      # walked off: one use gone
 
-    def draw(self, surface):
-        surface.blit(self.picture, self.picture.get_rect(center=(self.x, self.y)))
+    def draw(self, surface, lift=0):
+        """lift: how many pixels higher to draw it (when it's part of a pile of spikes)."""
+        surface.blit(self.picture, self.picture.get_rect(center=(self.x, self.y - lift)))
 
 
 class Barrier:
@@ -1142,11 +1143,32 @@ class Board:
             self.add_particle(Particle(x, y, speed_x, speed_y, colour, size, particle_life, gravity))
 
     # ----- Building -----
+    def find_spike_pile(self, x, y):
+        """The pile of spikes a new spike dropped at (x, y) would be stacked on (change 139): every spike at
+        the same spot as the nearest spike within SPIKE_STACK_DISTANCE. Returns a list (empty = no pile there)."""
+        nearest = None
+        nearest_distance = SPIKE_STACK_DISTANCE
+        for spike in self.spikes:
+            distance = distance_between(x, y, spike.x, spike.y)
+            if distance < nearest_distance:
+                nearest = spike
+                nearest_distance = distance
+        pile = []
+        if nearest is not None:
+            for spike in self.spikes:
+                if spike.x == nearest.x and spike.y == nearest.y:
+                    pile.append(spike)
+        return pile
+
     def place(self, name, x, y, barrier_direction=0):
         """Builds a defence (already checked with can_place) and pays for it. Returns the new defence."""
         pictures = self.game.tower_pictures
         self.crystals = self.crystals - TOWER_TYPES[name]["cost"]
         if name == "Spikes":
+            pile = self.find_spike_pile(x, y)
+            if len(pile) > 0:
+                x = pile[0].x                   # stacked: exactly on the pile, so they all hurt the same monsters
+                y = pile[0].y
             new_thing = Spikes(x, y, pictures["Spikes"]["picture"])
             self.spikes.append(new_thing)
         elif name == "Barrier":
@@ -1404,8 +1426,20 @@ class Board:
     def draw(self, surface, selected=None):
         """Draws this side's defences, monsters, shots and hit effects (on top of the map).
         selected: the defence whose range circle to show, or None."""
-        for thing in self.spikes + self.barriers:
-            thing.draw(surface)
+        # Spikes: each one in a pile is drawn a little higher than the one under it, so it looks like a heap,
+        # and a pile shows how many spikes are in it (change 139)
+        layers = {}                     # (x, y) of each pile -> how many spikes have been drawn there so far
+        for spike in self.spikes:
+            spot = (spike.x, spike.y)
+            if spot not in layers:
+                layers[spot] = 0
+            spike.draw(surface, min(layers[spot], 4) * SPIKE_PILE_STEP)
+            layers[spot] = layers[spot] + 1
+        for barrier in self.barriers:
+            barrier.draw(surface)
+        for spot in layers:
+            if layers[spot] > 1:
+                draw_outlined_text(surface, "x" + str(layers[spot]), 22, WHITE, (spot[0] + 24, spot[1] - 20))
 
         # Range circle of the selected tower goes under the towers
         if selected in self.towers:
@@ -2616,11 +2650,21 @@ class Game:
         if for_player and self.is_under_buttons(area):
             return False
 
-        # Not touching anything already placed (on this side)
+        # Not touching anything already placed (on this side) - except that spikes can be stacked on spikes
+        pile = []
+        if name == "Spikes":
+            pile = board.find_spike_pile(x, y)
+            if len(pile) >= SPIKES_MAX_STACK:
+                return False            # this pile is full
+            if len(pile) > 0:
+                x = pile[0].x           # it will go exactly on the pile (see Board.place), so check there
+                y = pile[0].y
         for tower in board.towers:
             if distance_between(x, y, tower.x, tower.y) < BASE_RADIUS + radius:
                 return False
         for thing in board.spikes + board.barriers:
+            if thing in pile:
+                continue                # (the pile it's being stacked on)
             if distance_between(x, y, thing.x, thing.y) < PATH_RADIUS + radius:
                 return False
 
@@ -2701,6 +2745,8 @@ class Game:
             return
         new_thing = self.player.place(name, x, y, self.barrier_direction)      # build it on the player's side
         self.selected = new_thing               # show its range / info straight away
+        x = new_thing.x                         # (a stacked spike moves onto its pile)
+        y = new_thing.y
         # A thump, a puff of dust and a ring
         self.player.burst(x, y + 10, [(170, 150, 120), (120, 105, 85), (210, 200, 180)], 18, 4, 5, 25, 0.15)
         self.player.rings.append(Ring(x, y, 46, WHITE, 18))
@@ -3643,7 +3689,15 @@ class Game:
     def draw_path_defence_info(self):
         """Extra info over spikes and barriers when they're selected."""
         if self.selected in self.spikes:
-            text = f"{self.selected.uses_left} uses left"
+            pile = self.player.find_spike_pile(self.selected.x, self.selected.y)
+            if len(pile) > 1:
+                # A pile: how much it hurts altogether, and the uses left on this one (the top spike)
+                damage = len(pile) * TOWER_TYPES["Spikes"]["damage"]
+                text = f"{len(pile)} spikes = {damage} damage"
+                draw_text(self.screen, text, 26, WHITE, (self.selected.x, self.selected.y - 62))
+                text = f"Top one: {self.selected.uses_left} uses left"
+            else:
+                text = f"{self.selected.uses_left} uses left"
             draw_text(self.screen, text, 26, WHITE, (self.selected.x, self.selected.y - 38))
         if self.selected in self.barriers:
             text = f"{self.selected.health} / {BARRIER_HEALTH}"
@@ -3734,11 +3788,20 @@ class Game:
         stats = TOWER_TYPES[name]
 
         if stats["placed_on"] == "path":
+            message = "Place on the path"
+            if name == "Spikes":
+                pile = self.player.find_spike_pile(x, y)
+                if len(pile) > 0:
+                    x = pile[0].x               # show it snapping onto the pile it will join
+                    y = pile[0].y
+                    message = f"Stack on {len(pile)} spikes"
+                    if len(pile) >= SPIKES_MAX_STACK:
+                        message = f"Pile full ({SPIKES_MAX_STACK})"
             if allowed:
                 pygame.draw.circle(self.screen, RANGE_GREY, (x, y), PATH_RADIUS + 6, 3)
             else:
                 pygame.draw.circle(self.screen, RED, (x, y), PATH_RADIUS + 6, 3)
-            draw_text(self.screen, "Place on the path", 24, WHITE, (x, y + 40))
+            draw_text(self.screen, message, 24, WHITE, (x, y + 40))
         else:
             if name == "Support":
                 circle_colour = YELLOW
@@ -4249,6 +4312,13 @@ class Game:
         if self.dragging is not None or self.aiming:
             return
         mouse = get_mouse_position()
+        # Not when the mouse is on something drawn on top of the map (change 140): the chosen tower's box (with the
+        # upgrades), the top bar, the side menu or a button - the tower underneath is hidden, so it isn't pointed at
+        panel = self.get_panel_rect()
+        if panel is not None and panel.collidepoint(mouse):
+            return
+        if mouse[1] < HUD_HEIGHT or self.is_under_buttons(pygame.Rect(mouse[0], mouse[1], 1, 1)):
+            return
         for tower in self.player.towers:
             if tower is not self.selected and tower.is_clicked(mouse):
                 radius = int(tower.get_range())
