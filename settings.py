@@ -468,6 +468,12 @@ TOWER_UPGRADES = {
                 {"name": "Overdrive", "cost": 200, "effect": "boost", "amount": 1.67,
                  "description": "Boosted towers fire 67% faster (not 33%)"}],
 }
+# Pixel-art look for the towers (change 132): every tower picture except the Sniper's (which is already drawn
+# that way) is rebuilt on a grid of PIXEL_BLOCK x PIXEL_BLOCK "art pixels" with hard edges, and each colour is
+# rounded to the nearest PIXEL_SHADES, so fewer shades are used. The picture files themselves are not changed.
+PIXEL_ART_TOWERS = True         # False = use the pictures exactly as they are
+PIXEL_BLOCK = 2
+PIXEL_SHADES = 20
 SELL_RATE = 0.7                 # selling a defence gives back 70% of everything spent on it (upgrades too)
 SUPPORT_BOOST = 1 / 0.75        # a Support tower makes towers near it fire 1.33x as fast (frames between shots x 0.75)
 

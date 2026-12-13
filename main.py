@@ -43,6 +43,29 @@ def load_image(path, size=None):
         return box
 
 
+def pixelate(picture):
+    """Gives a picture the pixel-art look (change 132), like the Sniper tower: it is shrunk to 1/PIXEL_BLOCK of
+    its size (each new pixel is the average of a PIXEL_BLOCK x PIXEL_BLOCK square), then every pixel is made
+    either solid or see-through (no soft edges) and its colour is rounded to the nearest PIXEL_SHADES, and finally
+    it is blown back up to full size with hard edges, so each pixel becomes a crisp square block.
+    Validation: does nothing if PIXEL_ART_TOWERS is False or the picture is too small."""
+    width = picture.get_width() // PIXEL_BLOCK
+    height = picture.get_height() // PIXEL_BLOCK
+    if not PIXEL_ART_TOWERS or width < 1 or height < 1:
+        return picture
+    small = pygame.transform.smoothscale(picture, (width, height))
+    blocky = pygame.Surface((width, height), pygame.SRCALPHA)       # starts completely see-through
+    for y in range(height):
+        for x in range(width):
+            colour = small.get_at((x, y))
+            if colour.a >= 110:             # mostly solid: make it fully solid (otherwise it stays see-through)
+                red = min(255, round(colour.r / PIXEL_SHADES) * PIXEL_SHADES)
+                green = min(255, round(colour.g / PIXEL_SHADES) * PIXEL_SHADES)
+                blue = min(255, round(colour.b / PIXEL_SHADES) * PIXEL_SHADES)
+                blocky.set_at((x, y), (red, green, blue, 255))
+    return pygame.transform.scale(blocky, (width * PIXEL_BLOCK, height * PIXEL_BLOCK))
+
+
 def load_image_by_height(path, height):
     """Loads a picture and shrinks it to the given height, keeping its shape (so it isn't squashed).
     path: the image file. height: how tall it should be, in pixels.
@@ -2347,14 +2370,16 @@ class Game:
 
     # ----- Building defences -----
     def load_tower_pictures(self):
+        """Loads every defence's pictures once. All of them except the Sniper's are given the pixel-art look
+        (see pixelate), so they match the Sniper tower."""
         for name in ["Standard", "Splash", "Slowing", "Poison"]:
             file_start = os.path.join(PARTS_DIR, name.lower())
-            gun = load_image(file_start + "_gun.png")
+            gun = pixelate(load_image(file_start + "_gun.png"))
             box = gun.get_bounding_rect()
             self.tower_pictures[name] = {
-                "base": load_image(file_start + "_base.png"),
+                "base": pixelate(load_image(file_start + "_base.png")),
                 "gun": gun,
-                "gun_firing": load_image(file_start + "_gun_firing.png"),
+                "gun_firing": pixelate(load_image(file_start + "_gun_firing.png")),
                 "base_offset": 0,               # base is drawn centred on the tower
                 "pivot_offset": -2,             # the gun turns just above the middle of the base
                 "barrel_length": gun.get_height() // 2 - box.top,
@@ -2371,16 +2396,16 @@ class Game:
             "pivot_offset": -SNIPER_RIFLE_HEIGHT,                   # the rifle turns high up on the tower
             "barrel_length": SNIPER_BARREL_LENGTH,
         }
-        strip = load_image(os.path.join(PARTS_DIR, "support_frames.png"))
+        strip = pixelate(load_image(os.path.join(PARTS_DIR, "support_frames.png")))
         frame_width = strip.get_width() // 4
         frames = []
         for i in range(4):
             frames.append(strip.subsurface(pygame.Rect(i * frame_width, 0, frame_width, strip.get_height())))
         self.tower_pictures["Support"] = {"frames": frames}
-        self.tower_pictures["Spikes"] = {"picture": load_image(os.path.join(PARTS_DIR, "spikes.png"))}
+        self.tower_pictures["Spikes"] = {"picture": pixelate(load_image(os.path.join(PARTS_DIR, "spikes.png")))}
         barrier_pictures = []
         for i in range(4):
-            barrier_pictures.append(load_image(os.path.join(PARTS_DIR, "barrier_" + str(i) + ".png")))
+            barrier_pictures.append(pixelate(load_image(os.path.join(PARTS_DIR, "barrier_" + str(i) + ".png"))))
         self.tower_pictures["Barrier"] = {"pictures": barrier_pictures}
 
     def make_icons(self):
