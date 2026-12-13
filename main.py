@@ -3416,9 +3416,11 @@ class Game:
         self.screen.blit(overlay, (0, 0))
         pygame.draw.rect(self.screen, DARK_GREY, self.popup_rect, border_radius=16)
         pygame.draw.rect(self.screen, WHITE, self.popup_rect, 4, border_radius=16)
-        draw_text(self.screen, "Are you sure you want to leave?", 40, WHITE, (WIDTH // 2, HEIGHT // 2 - 55))
+        # (change 161: pixel writing, to match the pixel-art buttons - it was the normal smooth font)
+        draw_pixel_text(self.screen, "Are you sure you want to leave?", 48, WHITE, (WIDTH // 2, HEIGHT // 2 - 60))
         if self.state == "playing":
-            draw_text(self.screen, "You will lose this game's progress", 30, YELLOW, (WIDTH // 2, HEIGHT // 2 - 20))
+            draw_pixel_text(self.screen, "You will lose this game's progress", 28, YELLOW,
+                            (WIDTH // 2, HEIGHT // 2 - 20))
         self.yes_button.draw(self.screen)
         self.no_button.draw(self.screen)
 
