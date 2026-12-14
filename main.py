@@ -2435,14 +2435,16 @@ class Tutorial:
             self.draw_dim(screen, regions)
         lines = step["text"]
         height = 36 + 30 * len(lines) + 16
-        box = pygame.Rect((WIDTH - MENU_WIDTH - 880) // 2, 60, 880, height)
+        # The box sits low on the map, so it doesn't hide the portal at the top where the monsters come out.
+        # If that would cover something that is highlighted, it goes to the top instead
+        box = pygame.Rect((WIDTH - MENU_WIDTH - 880) // 2, HEIGHT - 160 - height, 880, height)
         for region in regions:
             if region[0] == "circle":
                 area = pygame.Rect(region[1] - region[3], region[2] - region[3], region[3] * 2, region[3] * 2)
             else:
                 area = region[1]
             if box.colliderect(area):
-                box.y = HEIGHT - 160 - height
+                box.y = 60
         self.draw_box(screen, box, lines, self.is_info_step(step), True)
 
     def draw_tower_card(self, game, screen, step):
