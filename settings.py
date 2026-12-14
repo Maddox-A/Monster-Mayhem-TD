@@ -8,9 +8,11 @@ WIDTH = 1280
 HEIGHT = 720
 FPS = 60
 TITLE = "Monster Mayhem TD"
-# True = the game fills the whole screen (stretched sharply by pygame, all positions stay 1280 x 720)
+# True = the game fills the whole screen, drawn at the screen's own resolution (change 192 - e.g. 1920 x 1080; all
+# positions in the game stay 1280 x 720 "game pixels", see canvas.py)
 # False = a normal 1280 x 720 window (useful while testing)
 FULLSCREEN = True
+TEST_SCREEN_SIZE = None     # for testing only: e.g. (1920, 1080) opens a window that size, as if the screen were that big
 
 # Loading screen timings (in frames, 60 frames = 1 second)
 LOADING_FRAMES = 225    # how long the bar takes to fill (3.75 seconds)
@@ -425,6 +427,7 @@ PORTAL_GLOW_COLOUR = (90, 255, 90)
 PORTAL_SPARK_COLOURS = [(210, 255, 170), (140, 245, 100), (70, 200, 60)]   # bright -> dark
 
 RIPPLE_TILE_SIZE = 96       # size of the square ripple pattern that is repeated across the water
+WATER_PIECE_SIZE = 64       # change 192: the water is drawn in squares this big, missing out the ones with no water
 RIPPLE_COUNT = 14           # how many ripples are in one square
 RIPPLE_COLOUR = (190, 255, 140, 170)   # light toxic green, a bit see-through
 NUMBER_OF_BUBBLES = 3

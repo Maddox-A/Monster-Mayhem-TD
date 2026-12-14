@@ -14,6 +14,7 @@ import zlib
 from array import array
 import pygame
 from settings import *
+from canvas import *            # change 192: drawing at the screen's full resolution (Canvas, draw_rect...)
 
 
 # ---------- Pixel-art helpers ----------
@@ -27,7 +28,7 @@ def make_art(rows, pixel):
         for column in range(len(rows[row])):
             letter = rows[row][column]
             if letter != ".":
-                pygame.draw.rect(picture, ART_COLOURS[letter], (column * pixel, row * pixel, pixel, pixel))
+                draw_rect(picture, ART_COLOURS[letter], (column * pixel, row * pixel, pixel, pixel))
     return picture
 
 def get_art(name, rows, pixel):
@@ -63,16 +64,38 @@ pixel_text_cache = {}
 
 
 def make_pixel_text(text, size, colour):
-    """Writing that looks like pixel art, with hard edges (no smoothing) and a black outline.
-    Big writing (titles) is written at half size and then doubled, so its pixels are chunky 2x2 blocks.
-    Small writing would be too hard to read that way, so it is written at full size (still hard-edged).
+    """Writing that looks like pixel art, with hard edges (no smoothing) and a black outline (see write_pixel_text).
+    Change 192: its sharp copy is the same writing written RENDER_SCALE times bigger (not stretched), so on a
+    1920 x 1080 screen the writing is drawn at full resolution.
     The pictures are kept in a dictionary, so the same writing isn't made again every frame."""
     key = (text, size, colour)
     if key in pixel_text_cache:
         return pixel_text_cache[key]
     if len(pixel_text_cache) > 600:
         pixel_text_cache.clear()        # (stops the dictionary growing forever with damage numbers)
-    if size >= 40:
+    # Big writing (titles) is written at half size and then doubled, so its pixels are chunky 2x2 blocks.
+    # Small writing would be too hard to read that way, so it is written at full size (still hard-edged).
+    chunky = size >= 40
+    picture = write_pixel_text(text, size, colour, chunky)
+    if get_render_scale() != 1:
+        # (chunky or not is decided by the normal size, so writing looks the same style on every screen)
+        sharp_size = round(size * get_render_scale())
+        sharp = write_pixel_text(text, sharp_size, colour, chunky)
+        # The font's letters aren't exactly in proportion at every size, so bigger writing can come out a little
+        # wider than RENDER_SCALE times. It is written a size smaller until it fits in the same space, so long
+        # lines never spill out of their boxes.
+        widest = round(picture.get_width() * get_render_scale()) + 2
+        while sharp.get_width() > widest and sharp_size > size:
+            sharp_size = sharp_size - 1
+            sharp = write_pixel_text(text, sharp_size, colour, chunky)
+        set_sharp(picture, sharp)
+    pixel_text_cache[key] = picture
+    return picture
+
+
+def write_pixel_text(text, size, colour, chunky):
+    """Writes the pixel writing at one size. chunky: True = written at half size and then doubled (2x2 blocks)."""
+    if chunky:
         scale = 2
     else:
         scale = 1
@@ -86,16 +109,14 @@ def make_pixel_text(text, size, colour):
             if dx != 0 or dy != 0:
                 small.blit(outline, (thick + dx, thick + dy))
     small.blit(letters, (thick, thick))
-    picture = pygame.transform.scale(small, (small.get_width() * scale, small.get_height() * scale))
-    pixel_text_cache[key] = picture
-    return picture
+    return pygame.transform.scale(small, (small.get_width() * scale, small.get_height() * scale))
 
 
 def draw_pixel_text(surface, text, size, colour, centre, alpha=255):
     """Draws pixel writing with its middle at centre (alpha: 255 = solid, 0 = invisible)."""
     picture = make_pixel_text(text, size, colour)
     if alpha < 255:
-        picture = picture.copy()
+        picture = copy_picture(picture)
         picture.set_alpha(alpha)
     surface.blit(picture, picture.get_rect(center=centre))
 
@@ -103,16 +124,14 @@ def draw_pixel_text(surface, text, size, colour, centre, alpha=255):
 def draw_pixel_panel(surface, rect, fill, border=(22, 14, 30)):
     """A chunky pixel-style box: a dark border, a light line along the top and left, a dark line along the
     bottom and right (so it looks raised), and a see-through fill."""
-    box = pygame.Surface((rect.width, rect.height), pygame.SRCALPHA)
-    box.fill(fill)
-    surface.blit(box, rect)
-    pygame.draw.rect(surface, border, rect, 3)
+    fill_see_through(surface, fill, rect)
+    draw_rect(surface, border, rect, 3)
     light = (min(fill[0] + 60, 255), min(fill[1] + 60, 255), min(fill[2] + 60, 255))
     dark = (fill[0] // 2, fill[1] // 2, fill[2] // 2)
-    pygame.draw.line(surface, light, (rect.x + 3, rect.y + 3), (rect.right - 4, rect.y + 3), 2)
-    pygame.draw.line(surface, light, (rect.x + 3, rect.y + 3), (rect.x + 3, rect.bottom - 4), 2)
-    pygame.draw.line(surface, dark, (rect.x + 3, rect.bottom - 4), (rect.right - 4, rect.bottom - 4), 2)
-    pygame.draw.line(surface, dark, (rect.right - 4, rect.y + 3), (rect.right - 4, rect.bottom - 4), 2)
+    draw_line(surface, light, (rect.x + 3, rect.y + 3), (rect.right - 4, rect.y + 3), 2)
+    draw_line(surface, light, (rect.x + 3, rect.y + 3), (rect.x + 3, rect.bottom - 4), 2)
+    draw_line(surface, dark, (rect.x + 3, rect.bottom - 4), (rect.right - 4, rect.bottom - 4), 2)
+    draw_line(surface, dark, (rect.right - 4, rect.y + 3), (rect.right - 4, rect.bottom - 4), 2)
 
 
 def make_vignette(colour):
@@ -124,7 +143,7 @@ def make_vignette(colour):
         strength = 1 - step / steps
         alpha = int(170 * strength * strength)
         rect = pygame.Rect(step * 4, step * 4, WIDTH - step * 8, HEIGHT - step * 8)
-        pygame.draw.rect(picture, (colour[0], colour[1], colour[2], alpha), rect, 4)
+        draw_rect(picture, (colour[0], colour[1], colour[2], alpha), rect, 4)
     return picture
 
 
@@ -137,10 +156,21 @@ def get_white_picture(picture):
     key = id(picture)
     if key in white_pictures and white_pictures[key][0] is picture:
         return white_pictures[key][1]
-    mask = pygame.mask.from_surface(picture)
-    white = mask.to_surface(setcolor=(255, 255, 255, 255), unsetcolor=(0, 0, 0, 0))
+    white = make_one_colour(picture, (255, 255, 255))
     white_pictures[key] = (picture, white)
     return white
+
+
+def make_one_colour(picture, colour):
+    """A copy of a picture (same shape) all in one colour, with a sharp copy made the same way from the picture's
+    sharp copy (change 192)."""
+    mask = pygame.mask.from_surface(picture)
+    coloured = mask.to_surface(setcolor=(colour[0], colour[1], colour[2], 255), unsetcolor=(0, 0, 0, 0))
+    if get_render_scale() != 1:
+        sharp_mask = pygame.mask.from_surface(get_sharp(picture))
+        set_sharp(coloured, sharp_mask.to_surface(setcolor=(colour[0], colour[1], colour[2], 255),
+                                                  unsetcolor=(0, 0, 0, 0)))
+    return coloured
 
 
 tinted_pictures = {}
@@ -152,8 +182,7 @@ def get_tinted_picture(picture, colour):
     key = (id(picture), colour)
     if key in tinted_pictures and tinted_pictures[key][0] is picture:
         return tinted_pictures[key][1]
-    mask = pygame.mask.from_surface(picture)
-    tinted = mask.to_surface(setcolor=(colour[0], colour[1], colour[2], 255), unsetcolor=(0, 0, 0, 0))
+    tinted = make_one_colour(picture, colour)
     tinted_pictures[key] = (picture, tinted)
     return tinted
 
@@ -582,7 +611,7 @@ class Particle:
 
     def draw(self, surface):
         size = math.ceil(self.size * self.life / self.max_life)
-        pygame.draw.rect(surface, self.colour, (int(self.x) - size // 2, int(self.y) - size // 2, size, size))
+        draw_rect(surface, self.colour, (int(self.x) - size // 2, int(self.y) - size // 2, size, size))
 
 
 class FloatingText:
@@ -610,10 +639,9 @@ class FloatingText:
         if age < 6:
             # Pops in: starts 1.5x bigger and shrinks to normal size
             grow = 1 + 0.5 * (6 - age) / 6
-            picture = pygame.transform.scale(picture, (int(picture.get_width() * grow),
-                                                       int(picture.get_height() * grow)))
+            picture = resize_picture(picture, (picture.get_width() * grow, picture.get_height() * grow))
         if self.life < 20:
-            picture = picture.copy()
+            picture = copy_picture(picture)
             picture.set_alpha(int(255 * self.life / 20))
         surface.blit(picture, picture.get_rect(center=(int(self.x), int(self.y))))
 
@@ -640,7 +668,7 @@ class DeathGhost:
         height = int(self.picture.get_height() * (1 - 0.8 * done))
         if height < 1:
             return
-        picture = pygame.transform.scale(get_white_picture(self.picture), (width, height))
+        picture = resize_picture(get_white_picture(self.picture), (width, height))
         picture.set_alpha(int(200 * (1 - done)))
         surface.blit(picture, picture.get_rect(midbottom=(int(self.x), int(self.y))))
 
@@ -667,7 +695,7 @@ class Ring:
         done = 1 - self.life / self.max_life
         radius = int(self.size * (0.3 + 0.7 * done))
         width = max(1, int(self.thickness * (1 - done)) + 1)
-        pygame.draw.circle(surface, self.colour, (self.x, self.y), radius, width)
+        draw_circle(surface, self.colour, (self.x, self.y), radius, width)
 
 
 class MeteorStrike:
@@ -695,7 +723,7 @@ class MeteorStrike:
     def draw(self, surface):
         # The target on the ground: a red circle that pulses
         pulse = 0.85 + 0.15 * math.sin(self.timer * 0.5)
-        pygame.draw.circle(surface, (255, 60, 40), (int(self.x), int(self.y)), int(METEOR_RADIUS * pulse), 3)
+        draw_circle(surface, (255, 60, 40), (int(self.x), int(self.y)), int(METEOR_RADIUS * pulse), 3)
         position = self.get_position()
         surface.blit(self.picture, self.picture.get_rect(center=(int(position[0]), int(position[1]))))
 
@@ -781,27 +809,26 @@ class Ability:
         surface.blit(self.icon, self.icon.get_rect(center=self.rect.center))
         if not self.has_uses_left():
             # All used up: greyed out with a red cross
-            cover = pygame.Surface((self.rect.width - 6, self.rect.height - 6), pygame.SRCALPHA)
-            cover.fill((0, 0, 0, 170))
-            surface.blit(cover, (self.rect.x + 3, self.rect.y + 3))
-            pygame.draw.line(surface, (220, 60, 60), (self.rect.x + 14, self.rect.y + 14),
+            fill_see_through(surface, (0, 0, 0, 170), (self.rect.x + 3, self.rect.y + 3, self.rect.width - 6,
+                                                       self.rect.height - 6))
+            draw_line(surface, (220, 60, 60), (self.rect.x + 14, self.rect.y + 14),
                              (self.rect.right - 14, self.rect.bottom - 14), 5)
-            pygame.draw.line(surface, (220, 60, 60), (self.rect.right - 14, self.rect.y + 14),
+            draw_line(surface, (220, 60, 60), (self.rect.right - 14, self.rect.y + 14),
                              (self.rect.x + 14, self.rect.bottom - 14), 5)
         elif not self.is_ready():
             # Dark cover that shrinks as it recharges, and the seconds left
             left = self.timer / self.cooldown
-            cover = pygame.Surface((self.rect.width - 6, int((self.rect.height - 6) * left)), pygame.SRCALPHA)
-            cover.fill((0, 0, 0, 150))
-            surface.blit(cover, (self.rect.x + 3, self.rect.bottom - 3 - cover.get_height()))
+            cover_height = int((self.rect.height - 6) * left)
+            fill_see_through(surface, (0, 0, 0, 150), (self.rect.x + 3, self.rect.bottom - 3 - cover_height,
+                                                       self.rect.width - 6, cover_height))
             seconds = math.ceil(self.timer / FPS)
             draw_pixel_text(surface, str(seconds), 26, WHITE, self.rect.center)
         else:
             # Ready: a thin gold border that glows
             glow = int(155 + 100 * abs(math.sin(pygame.time.get_ticks() / 300)))
-            pygame.draw.rect(surface, (glow, glow, 60), self.rect, 2)
+            draw_rect(surface, (glow, glow, 60), self.rect, 2)
         if selected:
-            pygame.draw.rect(surface, (255, 80, 60), self.rect.inflate(6, 6), 3)
+            draw_rect(surface, (255, 80, 60), self.rect.inflate(6, 6), 3)
         draw_pixel_text(surface, self.key_name, 18, YELLOW, (self.rect.x + 10, self.rect.y + 10))
         # One small square for each use: gold = still to use, dark = used
         dot_gap = 12
@@ -810,10 +837,10 @@ class Ability:
             dot = pygame.Rect(0, 0, 8, 8)
             dot.center = (first_x + number * dot_gap, self.rect.bottom - 9)
             if number < self.uses_left:
-                pygame.draw.rect(surface, YELLOW, dot)
+                draw_rect(surface, YELLOW, dot)
             else:
-                pygame.draw.rect(surface, (60, 55, 70), dot)
-            pygame.draw.rect(surface, BLACK, dot, 1)
+                draw_rect(surface, (60, 55, 70), dot)
+            draw_rect(surface, BLACK, dot, 1)
 
 
 class AmbientParticle:
@@ -867,14 +894,14 @@ class AmbientParticle:
         x = int(self.x)
         y = int(self.y)
         if self.kind == "snow":
-            pygame.draw.rect(surface, (240, 248, 255), (x, y, self.size, self.size))
+            draw_rect(surface, (240, 248, 255), (x, y, self.size, self.size))
         elif self.kind == "sand":
-            pygame.draw.rect(surface, (232, 196, 130), (x, y, self.size * 3, self.size - 1))
+            draw_rect(surface, (232, 196, 130), (x, y, self.size * 3, self.size - 1))
         else:
             # A firefly blinks on and off slowly
             brightness = math.sin(self.timer * 0.05)
             if brightness > 0:
-                glow_copy = glow.copy()
+                glow_copy = copy_picture(glow)
                 glow_copy.set_alpha(int(200 * brightness))
                 surface.blit(glow_copy, glow_copy.get_rect(center=(x, y)))
-                pygame.draw.rect(surface, (240, 255, 150), (x - 1, y - 1, 3, 3))
+                draw_rect(surface, (240, 255, 150), (x - 1, y - 1, 3, 3))

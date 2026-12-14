@@ -6,6 +6,8 @@
 # It also has "game feel" (damage numbers, particles, screen shake, 8-bit sounds and music), hero powers,
 # a next-wave preview and countdown, achievements and a results screen (change 131 - the pieces are in effects.py).
 # (dev_mode.py runs this same game with testing tools switched on.)
+# Change 192: everything is drawn on self.canvas (see canvas.py), which works in 1280 x 720 "game pixels" but draws
+# at the screen's own full resolution (e.g. 1920 x 1080), so the writing, pictures and shapes are all sharp.
 
 import os
 import sys
@@ -16,6 +18,7 @@ import pygame
 from settings import *
 from ai_rival import AIRival    # the computer player for "vs AI" mode
 from effects import *           # particles, floating writing, sounds, hero power buttons...
+from canvas import *            # change 192: the drawing layer - draws the game at the screen's full resolution
 
 ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 
@@ -27,12 +30,23 @@ os.environ["SDL_WINDOWS_DPI_AWARENESS"] = "permonitorv2"
 
 # ---------- Helper functions ----------
 
-def load_image(path, size=None):
-    """Loads an image. If it's missing, returns a grey box so the game doesn't crash."""
+def load_image(path, size=None, make_sharp=True, solid=False, painted=False):
+    """Loads an image. If it's missing, returns a grey box so the game doesn't crash.
+    Change 192: it also gets a sharp copy RENDER_SCALE times bigger, made from the original file (so a big picture,
+    like a 1536 x 1024 map, keeps its detail on a 1920 x 1080 screen). make_sharp=False for pictures that are never
+    drawn (like the masks of where the water is), to save time and memory. solid=True for pictures with no
+    see-through parts (maps and backgrounds): their sharp copy is quicker to draw. painted=True for the maps: they
+    are made bigger smoothly (they aren't pixel art, see make_sharp_from_file)."""
     try:
-        image = pygame.image.load(path).convert_alpha()
+        original = pygame.image.load(path).convert_alpha()
+        image = original
         if size:
-            image = pygame.transform.scale(image, size)
+            image = pygame.transform.scale(original, size)
+        if make_sharp and get_render_scale() != 1:
+            sharp = make_sharp_from_file(original, image.get_size(), painted)
+            if solid:
+                sharp = sharp.convert()         # no see-through pixels to work out, so drawing it is quicker
+            set_sharp(image, sharp)
         return image
     except (FileNotFoundError, pygame.error):
         if size:
@@ -66,6 +80,26 @@ def pixelate(picture):
     return pygame.transform.scale(blocky, (width * PIXEL_BLOCK, height * PIXEL_BLOCK))
 
 
+def trim_around_middle(picture):
+    """Change 192: cuts off the empty space round a picture (a tower's gun), keeping its middle in the same place, so
+    it still turns round the same point. It becomes the smallest rectangle with the same middle that still has every
+    visible pixel in it (kept a multiple of PIXEL_BLOCK from the edge, so the pixel-art blocks stay lined up).
+    Validation: a picture with nothing to cut off is kept as it is."""
+    middle_x = picture.get_width() // 2
+    middle_y = picture.get_height() // 2
+    box = picture.get_bounding_rect()
+    half_width = max(1, middle_x - box.left, box.right - middle_x)
+    half_height = max(1, middle_y - box.top, box.bottom - middle_y)
+    while (middle_x - half_width) % PIXEL_BLOCK != 0:
+        half_width = half_width + 1
+    while (middle_y - half_height) % PIXEL_BLOCK != 0:
+        half_height = half_height + 1
+    area = pygame.Rect(middle_x - half_width, middle_y - half_height, half_width * 2, half_height * 2)
+    if not picture.get_rect().contains(area):
+        return picture
+    return crop_picture(picture, area)
+
+
 def load_image_by_height(path, height):
     """Loads a picture and shrinks it to the given height, keeping its shape (so it isn't squashed).
     path: the image file. height: how tall it should be, in pixels.
@@ -78,7 +112,10 @@ def load_image_by_height(path, height):
         return box
     width = round(image.get_width() * height / image.get_height())
     # smoothscale gives a cleaner result than scale when shrinking a big picture a lot
-    return pygame.transform.smoothscale(image, (width, height))
+    picture = pygame.transform.smoothscale(image, (width, height))
+    if get_render_scale() != 1:
+        set_sharp(picture, make_sharp_from_file(image, (width, height)))      # (change 192)
+    return picture
 
 
 def load_animation(path, frame_count, height):
@@ -94,7 +131,10 @@ def load_animation(path, frame_count, height):
     frames = []
     for number in range(frame_count):
         frame = sheet.subsurface((number * frame_width, 0, frame_width, sheet.get_height()))
-        frames.append(pygame.transform.smoothscale(frame, (width, height)))
+        picture = pygame.transform.smoothscale(frame, (width, height))
+        if get_render_scale() != 1:
+            set_sharp(picture, make_sharp_from_file(frame, (width, height)))  # (change 192: from the big sheet)
+        frames.append(picture)
     return frames
 
 
@@ -103,7 +143,7 @@ def mirror_frames(frames):
     Made once when the game loads, not every time a frame is drawn, to save time."""
     mirrored = []
     for frame in frames:
-        mirrored.append(pygame.transform.flip(frame, True, False))
+        mirrored.append(flip_picture(frame))        # (flips its sharp copy too - change 192)
     return mirrored
 
 
@@ -160,15 +200,9 @@ def get_mouse_position():
     into a position in the game. Returns: (x, y)."""
     desktop_x, desktop_y = pygame.mouse.get_pos(desktop=True)
     window_x, window_y = pygame.display.get_window_position()
-    window_width, window_height = pygame.display.get_window_size()
-    # The 1280 x 720 game is stretched to fit the window, keeping its shape,
-    # so there may be black bars at the sides or top and bottom
-    scale = min(window_width / WIDTH, window_height / HEIGHT)
-    side_bar = (window_width - WIDTH * scale) / 2
-    top_bar = (window_height - HEIGHT * scale) / 2
-    x = int((desktop_x - window_x - side_bar) / scale)
-    y = int((desktop_y - window_y - top_bar) / scale)
-    return (x, y)
+    # Change 192: the game is drawn at RENDER_SCALE (with black bars if the screen isn't 16:9), so the position in
+    # the window is turned back into game pixels by screen_to_game (canvas.py)
+    return screen_to_game(desktop_x - window_x, desktop_y - window_y)
 
 
 def get_map_files():
@@ -234,17 +268,24 @@ class Button:
             visible_area = img.get_bounding_rect(min_alpha=200)
             img = img.subsurface(visible_area)
             new_height = int(img.get_height() * width / img.get_width())   # keeps its shape
-            self.image = pygame.transform.scale(img, (width, new_height))
+            self.image = self.make_picture(img, (width, new_height))
             # A mask remembers which pixels of the picture can be seen,
             # so the rounded corners of a button don't count as part of it
             self.mask = pygame.mask.from_surface(self.image)
-            self.hover_image = pygame.transform.scale(img, (int(width * 1.1), int(new_height * 1.1)))
+            self.hover_image = self.make_picture(img, (int(width * 1.1), int(new_height * 1.1)))
             self.rect = self.image.get_rect(center=self.rect.center)
             if selected_image_path:
                 # Same size as the normal picture, so it is cut and scaled the same way
                 selected = load_image(selected_image_path).subsurface(visible_area)
-                self.selected_image = pygame.transform.scale(selected, (width, new_height))
-                self.selected_hover_image = pygame.transform.scale(selected, (int(width * 1.1), int(new_height * 1.1)))
+                self.selected_image = self.make_picture(selected, (width, new_height))
+                self.selected_hover_image = self.make_picture(selected, (int(width * 1.1), int(new_height * 1.1)))
+
+    def make_picture(self, image, size):
+        """The button's picture at one size, with a sharp copy made from the whole file (change 192)."""
+        picture = pygame.transform.scale(image, size)
+        if get_render_scale() != 1:
+            set_sharp(picture, make_sharp_from_file(image, size))
+        return picture
 
     def mouse_is_over(self, position):
         """True only if the position is on the button itself (not the see-through space around it)."""
@@ -288,15 +329,15 @@ class Button:
             colour = self.colour
 
         if self.round_shape:
-            pygame.draw.ellipse(surface, colour, self.rect)
+            draw_ellipse(surface, colour, self.rect)
             if selected:
-                pygame.draw.ellipse(surface, YELLOW, self.rect, 4)
+                draw_ellipse(surface, YELLOW, self.rect, 4)
         else:
             # Change 165: a chunky pixel-art box (dark border, light top/left edge, dark bottom/right edge)
             # instead of a smooth rounded rectangle, to match the rest of the game
             draw_pixel_panel(surface, self.rect, (colour[0], colour[1], colour[2], 255))
             if selected:
-                pygame.draw.rect(surface, YELLOW, self.rect, 4)
+                draw_rect(surface, YELLOW, self.rect, 4)
         draw_text(surface, self.text, 36, WHITE, self.rect.center)
 
     def is_clicked(self, event):
@@ -350,11 +391,11 @@ class Shockwave:
             return
         fade = int(230 * (1 - progress))                # see-through-ness: fades out as it spreads
         # Drawn on its own see-through surface so the rings can be partly see-through
-        rings = pygame.Surface((size * 2 + 8, size * 2 + 8), pygame.SRCALPHA)
+        rings = make_layer(surface, (size * 2 + 8, size * 2 + 8))      # (sharp on the screen - change 192)
         centre = (size + 4, size + 4)
         red, green, blue = SHOCKWAVE_COLOUR
-        pygame.draw.circle(rings, (red, green, blue, fade), centre, size, 6)                 # outer ring
-        pygame.draw.circle(rings, (red, green, blue, fade // 2), centre, int(size * 0.7), 3)  # inner ring
+        draw_circle(rings, (red, green, blue, fade), centre, size, 6)                 # outer ring
+        draw_circle(rings, (red, green, blue, fade // 2), centre, int(size * 0.7), 3)  # inner ring
         surface.blit(rings, (int(self.x) - size - 4, int(self.y) - size - 4))
 
 
@@ -395,7 +436,7 @@ class TestMonster:
             width = int(animations["right"][0].get_width() * 0.45)
             height = int(width * 0.3)
             self.shadow = pygame.Surface((width, height), pygame.SRCALPHA)
-            pygame.draw.ellipse(self.shadow, MONSTER_SHADOW_COLOUR, (0, 0, width, height))
+            draw_ellipse(self.shadow, MONSTER_SHADOW_COLOUR, (0, 0, width, height))
         # Ground slam (only if it has slam pictures)
         self.slam_animations = slam_animations
         self.slams = slam_animations is not None
@@ -561,7 +602,7 @@ class TestMonster:
         if self.slam_frames_left > SLAM_RECOVER - SLAM_SQUASH_FRAMES:
             width = int(image.get_width() * 1.04)               # a bit wider...
             height = int(image.get_height() * 0.94)             # ...and shorter
-            image = pygame.transform.smoothscale(image, (width, height))
+            image = resize_picture(image, (width, height), smooth=True)
         return image
 
     def draw_shockwave(self, surface):
@@ -587,7 +628,7 @@ class TestMonster:
         surface.blit(image, image.get_rect(midbottom=feet))
         if self.turn_frames_left > 0:
             # A copy is used so the frame stored in the animation isn't left see-through
-            old_image = self.get_frame(self.old_animation_name).copy()
+            old_image = copy_picture(self.get_frame(self.old_animation_name))
             old_image.set_alpha(int(255 * self.turn_frames_left / (TURN_BLEND_FRAMES + 1)))
             surface.blit(old_image, old_image.get_rect(midbottom=feet))
 
@@ -611,9 +652,9 @@ def get_direction(angle):
 
 def draw_range_circle(surface, x, y, radius, colour):
     """Draws a see-through circle with a solid edge."""
-    circle = pygame.Surface((radius * 2, radius * 2), pygame.SRCALPHA)
-    pygame.draw.circle(circle, (colour[0], colour[1], colour[2], 70), (radius, radius), radius)
-    pygame.draw.circle(circle, (colour[0], colour[1], colour[2], 220), (radius, radius), radius, 2)
+    circle = make_layer(surface, (radius * 2, radius * 2))     # (sharp on the screen - change 192)
+    draw_circle(circle, (colour[0], colour[1], colour[2], 70), (radius, radius), radius)
+    draw_circle(circle, (colour[0], colour[1], colour[2], 220), (radius, radius), radius, 2)
     surface.blit(circle, (x - radius, y - radius))
 
 
@@ -637,7 +678,7 @@ def fit_picture(picture, max_width, max_height):
     """Makes a picture smaller (keeping its shape) so it fits inside a box."""
     scale = min(max_width / picture.get_width(), max_height / picture.get_height(), 1)
     new_size = (int(picture.get_width() * scale), int(picture.get_height() * scale))
-    return pygame.transform.smoothscale(picture, new_size)
+    return resize_picture(picture, new_size, smooth=True)       # (and its sharp copy - change 192)
 
 
 def get_ground_y(thing):
@@ -761,10 +802,10 @@ class Monster(TestMonster):
                 x = x - x % 2                               # line up to a 2-pixel grid, so it looks pixelated
                 y = y - y % 2
                 twinkle = (self.status_frame + number * 7) % 24
-                pygame.draw.rect(surface, WHITE, (x - 2, y - 2, 4, 4))
+                draw_rect(surface, WHITE, (x - 2, y - 2, 4, 4))
                 if twinkle < 12:                            # the arms show for half the time (twinkling)
-                    pygame.draw.rect(surface, (150, 220, 255), (x - 6, y - 1, 12, 2))
-                    pygame.draw.rect(surface, (150, 220, 255), (x - 1, y - 6, 2, 12))
+                    draw_rect(surface, (150, 220, 255), (x - 6, y - 1, 12, 2))
+                    draw_rect(surface, (150, 220, 255), (x - 1, y - 6, 2, 12))
 
         if self.poison_timer > 0:
             # Bubbles rising off its body: each grows as it rises, then pops (a little ring of dots)
@@ -776,14 +817,14 @@ class Monster(TestMonster):
                 y = y - y % 2
                 if progress < 0.85:
                     radius = 3 + int(progress * 4)
-                    pygame.draw.circle(surface, (30, 70, 20), (x, y), radius + 1)       # dark outline
-                    pygame.draw.circle(surface, (120, 235, 60), (x, y), radius)
-                    pygame.draw.rect(surface, (220, 255, 190), (x - radius // 2 - 1, y - radius // 2 - 1, 2, 2))
+                    draw_circle(surface, (30, 70, 20), (x, y), radius + 1)       # dark outline
+                    draw_circle(surface, (120, 235, 60), (x, y), radius)
+                    draw_rect(surface, (220, 255, 190), (x - radius // 2 - 1, y - radius // 2 - 1, 2, 2))
                 else:
                     # Popping: 4 dots flying apart
                     spread = 6 + int((progress - 0.85) * 40)
                     for dx, dy in [(-1, 0), (1, 0), (0, -1), (0, 1)]:
-                        pygame.draw.rect(surface, (160, 245, 100), (x + dx * spread - 1, y + dy * spread - 1, 2, 2))
+                        draw_rect(surface, (160, 245, 100), (x + dx * spread - 1, y + dy * spread - 1, 2, 2))
 
     def draw(self, surface):
         feet_x = int(self.x)
@@ -792,9 +833,9 @@ class Monster(TestMonster):
         ring = pygame.Rect(0, 0, 44 * self.size, 16 * self.size)
         ring.center = (feet_x, feet_y)
         if self.slow_timer > 0:
-            pygame.draw.ellipse(surface, (120, 210, 255), ring, 3)                  # frozen ring
+            draw_ellipse(surface, (120, 210, 255), ring, 3)                  # frozen ring
         if self.poison_timer > 0:
-            pygame.draw.ellipse(surface, (120, 230, 60), ring.inflate(10, 4), 2)    # poison ring
+            draw_ellipse(surface, (120, 230, 60), ring.inflate(10, 4), 2)    # poison ring
 
         TestMonster.draw(self, surface)         # the walking animation
         if self.slow_timer > 0 or self.poison_timer > 0:
@@ -812,9 +853,9 @@ class Monster(TestMonster):
         bar_y = feet_y - self.fly_height - self.height - 8
         if bar_y < 2:
             bar_y = 2
-        pygame.draw.rect(surface, BLACK, (bar_x - 1, bar_y - 1, bar_width + 2, 8))
+        draw_rect(surface, BLACK, (bar_x - 1, bar_y - 1, bar_width + 2, 8))
         width = int(bar_width * self.health / self.max_health)
-        pygame.draw.rect(surface, GREEN, (bar_x, bar_y, width, 6))
+        draw_rect(surface, GREEN, (bar_x, bar_y, width, 6))
 
 
 # ---------- Towers ----------
@@ -839,6 +880,7 @@ class Tower:
         self.spent = self.stats["cost"]     # crystals spent on it so far (selling gives back SELL_RATE of this)
         self.defeated = 0                   # how many monsters its shots have defeated
         self.target_mode = "First"          # which monster it aims at (T changes it - see TARGET_MODES)
+        self.turned_gun = TurnedPicture()   # draws the gun turned to aim (change 192 - see canvas.py)
 
     def get_multiplier(self, effect):
         """How much the upgrades bought improve one thing about it (e.g. "range"): 1 = no upgrade,
@@ -974,11 +1016,10 @@ class Tower:
         else:
             gun = self.pictures["gun"]
             recoil = 0
-        turned = pygame.transform.rotate(gun, self.angle)
         direction = get_direction(self.angle)
         gun_x = self.x - direction[0] * recoil
         gun_y = self.y + self.pictures["pivot_offset"] - direction[1] * recoil
-        surface.blit(turned, turned.get_rect(center=(int(gun_x), int(gun_y))))
+        self.turned_gun.draw(surface, gun, self.angle, (int(gun_x), int(gun_y)))
 
         if self.boosted:
             draw_text(surface, "+", 30, YELLOW, (self.x + 26, self.y - 30))   # boosted by Support
@@ -991,15 +1032,15 @@ class Tower:
             angle = math.radians(self.stun_timer * 6 + number * 120)       # they go round as the timer counts down
             spark_x = int(self.x + math.cos(angle) * 22)
             spark_y = int(self.y - 52 + math.sin(angle) * 7)
-            pygame.draw.circle(surface, BLACK, (spark_x, spark_y), 7)               # dark edge so it shows up
-            pygame.draw.circle(surface, SHOCKWAVE_COLOUR, (spark_x, spark_y), 5)
-            pygame.draw.circle(surface, WHITE, (spark_x, spark_y), 2)
+            draw_circle(surface, BLACK, (spark_x, spark_y), 7)               # dark edge so it shows up
+            draw_circle(surface, SHOCKWAVE_COLOUR, (spark_x, spark_y), 5)
+            draw_circle(surface, WHITE, (spark_x, spark_y), 2)
 
     def draw_shot(self, surface, target):
         """Bullet line from the end of the barrel to the target's body."""
         gun_end = self.get_gun_end()
         aim = target.get_body_centre()
-        pygame.draw.line(surface, self.stats["shot_colour"], gun_end, (int(aim[0]), int(aim[1])), 3)
+        draw_line(surface, self.stats["shot_colour"], gun_end, (int(aim[0]), int(aim[1])), 3)
 
     def get_click_middle(self):
         """The middle of the part of the tower you click on (a little above its base)."""
@@ -1027,16 +1068,18 @@ class SniperTower(Tower):
         # The rifle is drawn from the side, so when it aims left it is flipped (keeps the scope on top).
         # angle: 0 = up, 90 = left, 270 (-90) = right
         if 0 < self.angle < 180:
-            rifle = pygame.transform.rotate(pictures["rifle_left"], self.angle - 90)
+            rifle = pictures["rifle_left"]
+            turn = self.angle - 90
         else:
-            rifle = pygame.transform.rotate(pictures["rifle_right"], self.angle + 90)
+            rifle = pictures["rifle_right"]
+            turn = self.angle + 90
         recoil = 0
         if self.flash_timer > 0:
             recoil = RECOIL
         direction = get_direction(self.angle)
         rifle_x = self.x - direction[0] * recoil
         rifle_y = self.y - SNIPER_RIFLE_HEIGHT - direction[1] * recoil
-        surface.blit(rifle, rifle.get_rect(center=(int(rifle_x), int(rifle_y))))
+        self.turned_gun.draw(surface, rifle, turn, (int(rifle_x), int(rifle_y)))
 
         if self.boosted:
             draw_text(surface, "+", 30, YELLOW, (self.x + 34, self.y - 120))   # boosted by Support
@@ -1047,9 +1090,9 @@ class SniperTower(Tower):
         """Bullet line plus a muzzle flash at the end of the rifle."""
         Tower.draw_shot(self, surface, target)
         gun_end = self.get_gun_end()
-        pygame.draw.circle(surface, (255, 170, 30), gun_end, 8)
-        pygame.draw.circle(surface, YELLOW, gun_end, 5)
-        pygame.draw.circle(surface, WHITE, gun_end, 2)
+        draw_circle(surface, (255, 170, 30), gun_end, 8)
+        draw_circle(surface, YELLOW, gun_end, 5)
+        draw_circle(surface, WHITE, gun_end, 2)
 
     def get_click_middle(self):
         return (self.x, self.y - SNIPER_CLICK_HEIGHT // 2)
@@ -1107,8 +1150,8 @@ class CrystalMine(Tower):
             size = 4 - abs(twinkle - 6) // 2
             spark_x = self.x - 10 + (self.animation_timer // 90) % 3 * 12
             spark_y = self.y + 20 - picture.get_height() + 8
-            pygame.draw.line(surface, WHITE, (spark_x - size, spark_y), (spark_x + size, spark_y), 2)
-            pygame.draw.line(surface, WHITE, (spark_x, spark_y - size), (spark_x, spark_y + size), 2)
+            draw_line(surface, WHITE, (spark_x - size, spark_y), (spark_x + size, spark_y), 2)
+            draw_line(surface, WHITE, (spark_x, spark_y - size), (spark_x, spark_y + size), 2)
 
 
 class Spikes:
@@ -1184,14 +1227,14 @@ class Barrier:
             size = 10 + age
             start_point = (centre[0] - ux * 2 + side_x * 0, centre[1] - uy * 2)
             end_point = (centre[0] + ux * size * 0.6 + side_x * size * 0.9, centre[1] + uy * size * 0.6 + side_y * size * 0.9)
-            pygame.draw.line(surface, (25, 20, 30), start_point, end_point, 5)
-            pygame.draw.line(surface, WHITE, start_point, end_point, 2)
+            draw_line(surface, (25, 20, 30), start_point, end_point, 5)
+            draw_line(surface, WHITE, start_point, end_point, 2)
         # sparks flying out from the contact point
         for spark in range(5):
             angle = (spark * 1.26 + self.hits_taken * 0.9)
             spread = age * 2.4
             end = (contact[0] + math.cos(angle) * (4 + spread), contact[1] + math.sin(angle) * (4 + spread))
-            pygame.draw.line(surface, YELLOW, contact, end, 2)
+            draw_line(surface, YELLOW, contact, end, 2)
 
     def draw(self, surface):
         shake_x = 0
@@ -1202,9 +1245,9 @@ class Barrier:
         surface.blit(self.picture, self.picture.get_rect(center=(self.x + shake_x, self.y + shake_y)))
         self.draw_hit_effect(surface)
         if self.health < BARRIER_HEALTH:
-            pygame.draw.rect(surface, BLACK, (self.x - 26, self.y - 46, 52, 8))
+            draw_rect(surface, BLACK, (self.x - 26, self.y - 46, 52, 8))
             width = int(50 * self.health / BARRIER_HEALTH)
-            pygame.draw.rect(surface, (200, 160, 60), (self.x - 25, self.y - 45, width, 6))
+            draw_rect(surface, (200, 160, 60), (self.x - 25, self.y - 45, width, 6))
 
 
 class HitEffect:
@@ -1222,7 +1265,7 @@ class HitEffect:
 
     def draw(self, surface):
         radius = int(self.size * (1 - self.timer / 12)) + 4
-        pygame.draw.circle(surface, self.colour, (self.x, self.y), radius, 3)
+        draw_circle(surface, self.colour, (self.x, self.y), radius, 3)
 
 
 # ---------- One side of the battle ----------
@@ -1599,11 +1642,11 @@ class Board:
                 tower.draw_shot(surface, tower.last_target)
         for effect in self.effects:
             effect.draw(surface)
-        # A small star under a tower for every upgrade it has
+        # A small star under a tower for every upgrade it has (change 192: one picture of the whole row of stars)
         for tower in self.towers:
-            for number in range(len(tower.upgrades)):
-                star_x = tower.x - 8 * (len(tower.upgrades) - 1) + number * 16
-                surface.blit(self.game.small_star, self.game.small_star.get_rect(center=(star_x, tower.y + 30)))
+            if len(tower.upgrades) > 0:
+                stars = self.game.get_star_row(len(tower.upgrades))
+                surface.blit(stars, stars.get_rect(center=(tower.x, tower.y + 30)))
         for ghost in self.ghosts:
             ghost.draw(surface)
         for ring in self.rings:
@@ -1631,7 +1674,7 @@ def draw_pixel_art(surface, rows, centre_x, centre_y):
             if letter != ".":
                 x = left + column * BUBBLE_PIXEL
                 y = top + row * BUBBLE_PIXEL
-                pygame.draw.rect(surface, BUBBLE_COLOURS[letter], (x, y, BUBBLE_PIXEL, BUBBLE_PIXEL))
+                draw_rect(surface, BUBBLE_COLOURS[letter], (x, y, BUBBLE_PIXEL, BUBBLE_PIXEL))
 
 
 class Bubble:
@@ -1717,7 +1760,7 @@ def make_ripple_tile(direction):
         else:
             pieces = [(0, 0), (-1, 0), (-2, 1)]         # a short line going down-left, along the river
         for (px, py) in pieces:
-            pygame.draw.rect(tile, RIPPLE_COLOUR, (x + px * BUBBLE_PIXEL, y + py * BUBBLE_PIXEL,
+            draw_rect(tile, RIPPLE_COLOUR, (x + px * BUBBLE_PIXEL, y + py * BUBBLE_PIXEL,
                                                     BUBBLE_PIXEL, BUBBLE_PIXEL))
     random.seed()                   # back to normal random numbers
     return tile
@@ -1808,7 +1851,7 @@ class PortalEffect:
                 colour = PORTAL_SPARK_COLOURS[1]
             else:
                 colour = PORTAL_SPARK_COLOURS[2]
-            pygame.draw.rect(surface, colour, (x, y, BUBBLE_PIXEL, BUBBLE_PIXEL))
+            draw_rect(surface, colour, (x, y, BUBBLE_PIXEL, BUBBLE_PIXEL))
 
 
 class FlowingWater:
@@ -1816,7 +1859,7 @@ class FlowingWater:
     The ripples only show where the water is, using a 'mask' picture (white = water, see-through = not water)."""
 
     def __init__(self, mask_file, speed_x, speed_y, direction):
-        mask = load_image(os.path.join(EFFECTS_DIR, mask_file), (WIDTH, HEIGHT))
+        mask = load_image(os.path.join(EFFECTS_DIR, mask_file), (WIDTH, HEIGHT), make_sharp=False)
         self.area = mask.get_bounding_rect()            # only the part of the screen that has water
         self.mask = mask.subsurface(self.area).copy()
         self.speed_x = speed_x
@@ -1833,6 +1876,17 @@ class FlowingWater:
                 self.sheet.blit(tile, (x, y))
         self.layer = pygame.Surface(self.area.size, pygame.SRCALPHA)   # the finished ripples, reused every frame
         self.last_shift = None
+        # Change 192: the water's area is cut into squares, and only the squares with some water in them are drawn.
+        # A river crossing the whole map only covers about a fifth of its area, and on a 1920 x 1080 screen each
+        # square has to be made 1.5 times bigger whenever the ripples move - so this saves a lot of time.
+        self.pieces = []                # the squares (Rects inside the area) that have water in them
+        self.piece_pictures = []        # the ripples in each of those squares (remade when the ripples move)
+        water_mask = pygame.mask.from_surface(self.mask)
+        for y in range(0, self.area.height, WATER_PIECE_SIZE):
+            for x in range(0, self.area.width, WATER_PIECE_SIZE):
+                piece = pygame.Rect(x, y, WATER_PIECE_SIZE, WATER_PIECE_SIZE).clip(pygame.Rect((0, 0), self.area.size))
+                if water_mask.overlap_area(pygame.mask.Mask(piece.size, fill=True), piece.topleft) > 0:
+                    self.pieces.append(piece)
 
     def update(self):
         # Move the pattern a little each frame, and wrap round when it has moved one whole square
@@ -1850,7 +1904,13 @@ class FlowingWater:
             # Cut the ripples to the shape of the water
             self.layer.blit(self.mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
             self.last_shift = (shift_x, shift_y)
-        surface.blit(self.layer, self.area.topleft)
+            # The squares with water in them: new pictures (each a part of the layer), so new sharp copies are made
+            self.piece_pictures = []
+            for piece in self.pieces:
+                self.piece_pictures.append(self.layer.subsurface(piece))
+        for number in range(len(self.pieces)):
+            piece = self.pieces[number]
+            surface.blit(self.piece_pictures[number], (self.area.x + piece.x, self.area.y + piece.y))
 
 
 # ---------- Waves of monsters ----------
@@ -2154,23 +2214,23 @@ class Tutorial:
         step = self.current()
         if step is None:
             return
-        screen = game.screen
+        screen = game.canvas
         regions = self.get_regions(game)
         if len(regions) > 0:
-            dark = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+            dark = make_layer(screen, (WIDTH, HEIGHT))     # (sharp on the screen - change 192)
             dark.fill((0, 0, 0, 150))
             for region in regions:
                 if region[0] == "circle":
-                    pygame.draw.circle(dark, (0, 0, 0, 0), (region[1], region[2]), region[3])
+                    draw_circle(dark, (0, 0, 0, 0), (region[1], region[2]), region[3])
                 else:
-                    pygame.draw.rect(dark, (0, 0, 0, 0), region[1].inflate(10, 10), border_radius=8)
+                    draw_rect(dark, (0, 0, 0, 0), region[1].inflate(10, 10), border_radius=8)
             screen.blit(dark, (0, 0))
             pulse = 3 + int(3 * math.sin(pygame.time.get_ticks() / 150))
             for region in regions:
                 if region[0] == "circle":
-                    pygame.draw.circle(screen, YELLOW, (region[1], region[2]), region[3] + pulse, 3)
+                    draw_circle(screen, YELLOW, (region[1], region[2]), region[3] + pulse, 3)
                 else:
-                    pygame.draw.rect(screen, YELLOW, region[1].inflate(10 + 2 * pulse, 10 + 2 * pulse), 3, border_radius=8)
+                    draw_rect(screen, YELLOW, region[1].inflate(10 + 2 * pulse, 10 + 2 * pulse), 3, border_radius=8)
         # the message box: at the top, or lower down if the top is where the player has to click
         lines = step["text"]
         height = 28 + 28 * len(lines) + 14
@@ -2198,12 +2258,11 @@ class Game:
         # "properties" further down (self.monsters, self.health ...) pass straight through to it
         self.player = Board(self)
         pygame.init()
-        # SCALED: the game is still drawn at 1280 x 720, and pygame stretches it sharply to fit the screen
-        # (the mouse position is changed back to 1280 x 720 automatically, so no other code changes)
-        if FULLSCREEN:
-            self.screen = pygame.display.set_mode((WIDTH, HEIGHT), pygame.SCALED | pygame.FULLSCREEN)
-        else:
-            self.screen = pygame.display.set_mode((WIDTH, HEIGHT), pygame.SCALED)
+        # Change 192: the game used to be drawn at 1280 x 720 and stretched to fit the screen (SCALED), which made it
+        # look blurry and jagged on a 1920 x 1080 screen. Now the window is the screen's own size and everything is
+        # drawn on self.canvas, which works in 1280 x 720 game pixels but draws at the screen's full resolution
+        # (see canvas.py). self.screen is the real screen.
+        self.screen, self.canvas = open_window(FULLSCREEN, TEST_SCREEN_SIZE)
         pygame.display.set_caption(TITLE)
         self.clock = pygame.time.Clock()
         self.state = "loading"          # which screen is showing
@@ -2244,12 +2303,13 @@ class Game:
                                                                        get_monster_height(name))
 
         # Title screen images (smaller sizes = more compact). The logo (self.title_img) was loaded above.
-        self.background = load_image(os.path.join(ASSETS_DIR, "Backgrounds", "background.png"), (WIDTH, HEIGHT))
+        self.background = load_image(os.path.join(ASSETS_DIR, "Backgrounds", "background.png"), (WIDTH, HEIGHT),
+                                     solid=True)
         # Zombie apocalypse version (blood moon, graves, fog) used once you're past the title screen
         self.menu_background = load_image(os.path.join(ASSETS_DIR, "Backgrounds", "background_blood_moon.png"),
-                                          (WIDTH, HEIGHT))
+                                          (WIDTH, HEIGHT), solid=True)
         self.welcome_img = load_image(os.path.join(titles, "welcome.png"), (380, 89))
-        self.small_title_img = self.title_img.copy()      # (the same picture, so it isn't loaded twice)
+        self.small_title_img = copy_picture(self.title_img)      # (the same picture, so it isn't loaded twice)
         # PLAY is a normal Button now, so the see-through space round the picture is cut off
         # and it only grows when the mouse is actually on the button (centre stays at 640, 520)
         self.play_button = Button(WIDTH // 2 - 130, 470, 260, 100, "Play", GREEN,
@@ -2371,7 +2431,7 @@ class Game:
             self.map_names_selected.append(load_image(os.path.join(UI_DIR, f"map_name_{i + 1}_selected.png")))
         # Soft gold glow drawn behind the chosen card
         self.card_glow = pygame.Surface((380, 276), pygame.SRCALPHA)
-        pygame.draw.rect(self.card_glow, (255, 200, 60, 60), self.card_glow.get_rect(), border_radius=18)
+        draw_rect(self.card_glow, (255, 200, 60, 60), self.card_glow.get_rect(), border_radius=18)
 
         # 3 map cards side by side (360 x 256 each), each 410 pixels further right
         self.map_boxes = []
@@ -2421,6 +2481,8 @@ class Game:
         self.selected = None            # the thing whose range / info is showing
         self.dragging = None            # name of the defence being dragged, or None
         self.menu_open = True
+        self.build_menu_layer = None    # the side menu, drawn once and kept until it changes (change 192)
+        self.build_menu_shows = None    # what that picture shows (see draw_build_menu)
         self.ground_mask = None
         self.path_mask = None
         # Round "stamps" used to check what's under a tower or a path object
@@ -2449,6 +2511,7 @@ class Game:
         self.star_picture = get_art("star", STAR_ART, 6)
         self.empty_star_picture = get_art("star_empty", EMPTY_STAR_ART, 6)
         self.small_star = get_art("star_small", STAR_ART, 2)
+        self.star_rows = {}             # pictures of 1, 2, 3... small stars in a row (see get_star_row)
         self.trophy_icon = get_art("trophy", TROPHY_ART, 4)
         self.meteor_picture = get_art("meteor", METEOR_ART, 6)
         self.crystal_icon = load_image_by_height(CRYSTAL_IMAGE, 32)
@@ -2456,7 +2519,7 @@ class Game:
         self.blue_vignette = make_vignette((120, 200, 255))
         self.firefly_glow = pygame.Surface((24, 24), pygame.SRCALPHA)
         for radius in range(12, 0, -2):
-            pygame.draw.circle(self.firefly_glow, (200, 255, 120, 14), (12, 12), radius)
+            draw_circle(self.firefly_glow, (200, 255, 120, 14), (12, 12), radius)
         self.preview_icons = {}
         for name in MONSTER_TYPES:
             self.preview_icons[name] = fit_picture(self.monster_animations[name]["right"][0], 44, 40)
@@ -2466,6 +2529,8 @@ class Game:
         # A pixel-art mouse pointer (if the computer allows it)
         try:
             pointer = get_art("cursor", CURSOR_ART, 2)
+            if get_render_scale() != 1:
+                pointer = get_sharp(pointer)        # the same size on a bigger screen (change 192)
             pygame.mouse.set_cursor(pygame.cursors.Cursor((0, 0), pointer))
         except (pygame.error, TypeError):
             pass
@@ -2493,6 +2558,7 @@ class Game:
 
     def handle_events(self):
         for event in pygame.event.get():
+            event = convert_mouse_event(event)      # (mouse positions -> game pixels, change 192)
             if event.type == pygame.QUIT:
                 self.quit()
 
@@ -2794,7 +2860,7 @@ class Game:
         # A fresh side for the player: no monsters, no defences (health and crystals are set just below)
         self.player = Board(self)
         if self.selected_map < len(self.map_paths):
-            self.game_map = load_image(self.map_paths[self.selected_map], (WIDTH, HEIGHT))
+            self.game_map = load_image(self.map_paths[self.selected_map], (WIDTH, HEIGHT), solid=True, painted=True)
         else:
             self.game_map = load_image("", (WIDTH, HEIGHT))
         self.health = START_HEALTH
@@ -2834,7 +2900,7 @@ class Game:
         self.map_front = None
         front_path = os.path.join(FRONTS_DIR, "Map " + str(self.selected_map + 1) + " front.png")
         if os.path.exists(front_path):
-            self.map_front = load_image(front_path, (WIDTH, HEIGHT))
+            self.map_front = load_image(front_path, (WIDTH, HEIGHT), painted=True)
         # Building: nothing chosen or being dragged, the side menu open, and the "masks" (black-and-white
         # maps) of where towers and path defences can go on this map
         self.selected = None
@@ -2976,22 +3042,27 @@ class Game:
             file_start = os.path.join(PARTS_DIR, name.lower())
             gun = pixelate(load_image(file_start + "_gun.png"))
             box = gun.get_bounding_rect()
+            barrel_length = gun.get_height() // 2 - box.top
+            gun_firing = pixelate(load_image(file_start + "_gun_firing.png"))
+            # Change 192: the empty space round the guns is cut off (keeping their middle where it was), because
+            # turning a gun every frame takes longer the bigger its picture is - and on a 1920 x 1080 screen the
+            # pictures turned are 1.5 times bigger. They look exactly the same.
             self.tower_pictures[name] = {
                 "base": pixelate(load_image(file_start + "_base.png")),
-                "gun": gun,
-                "gun_firing": pixelate(load_image(file_start + "_gun_firing.png")),
+                "gun": trim_around_middle(gun),
+                "gun_firing": trim_around_middle(gun_firing),
                 "base_offset": 0,               # base is drawn centred on the tower
                 "pivot_offset": -2,             # the gun turns just above the middle of the base
-                "barrel_length": gun.get_height() // 2 - box.top,
+                "barrel_length": barrel_length,
             }
         # Sniper: the watchtower and the rifle are separate pictures, so only the rifle turns
         rifle = load_image(os.path.join(PARTS_DIR, "sniper_rifle.png"))
         shadow = pygame.Surface((70, 22), pygame.SRCALPHA)
-        pygame.draw.ellipse(shadow, (0, 0, 0, 90), (0, 0, 70, 22))
+        draw_ellipse(shadow, (0, 0, 0, 90), (0, 0, 70, 22))
         self.tower_pictures["Sniper"] = {
             "tower": load_image(os.path.join(PARTS_DIR, "sniper_tower.png")),
             "rifle_right": rifle,                                   # pointing right
-            "rifle_left": pygame.transform.flip(rifle, True, False),   # mirrored, pointing left
+            "rifle_left": flip_picture(rifle),                      # mirrored, pointing left
             "shadow": shadow,
             "pivot_offset": -SNIPER_RIFLE_HEIGHT,                   # the rifle turns high up on the tower
             "barrel_length": SNIPER_BARREL_LENGTH,
@@ -3009,8 +3080,8 @@ class Game:
             if i == 0:
                 # Change 183: the flat barrier (used on up/down paths) is wider, so its poles stand on the grass at
                 # both sides of the path (like the upright one does on sideways paths) instead of inside the path
-                picture = pygame.transform.scale(picture, (round(picture.get_width() * BARRIER_FLAT_SCALE),
-                                                           round(picture.get_height() * BARRIER_FLAT_SCALE)))
+                picture = resize_picture(picture, (round(picture.get_width() * BARRIER_FLAT_SCALE),
+                                                   round(picture.get_height() * BARRIER_FLAT_SCALE)))
             barrier_pictures.append(picture)
         self.tower_pictures["Barrier"] = {"pictures": barrier_pictures}
         # The Crystal Mine is pixel art made from letters in settings.py (change 150) - no picture file needed
@@ -3042,9 +3113,23 @@ class Game:
         for name in TOWER_TYPES:
             self.card_icons[name] = fit_picture(self.icons[name], 70, 78)
 
+    def get_star_row(self, count):
+        """A picture of count small stars in a row, 16 pixels apart, for under an upgraded tower. Made the first time
+        it is needed and then kept (change 192: one picture is quicker to draw than one for each star)."""
+        if count not in self.star_rows:
+            star = self.small_star
+            row = pygame.Surface((16 * (count - 1) + star.get_width(), star.get_height()), pygame.SRCALPHA)
+            sharp_star = get_sharp(star)
+            sharp_row = pygame.Surface(get_sharp_size(row.get_size()), pygame.SRCALPHA)
+            for number in range(count):
+                row.blit(star, (number * 16, 0))
+                sharp_row.blit(sharp_star, scale_point((number * 16, 0)))
+            self.star_rows[count] = set_sharp(row, sharp_row)
+        return self.star_rows[count]
+
     def make_stamp(self, radius):
         stamp = pygame.Surface((radius * 2, radius * 2), pygame.SRCALPHA)
-        pygame.draw.circle(stamp, WHITE, (radius, radius), radius)
+        draw_circle(stamp, WHITE, (radius, radius), radius)
         return pygame.mask.from_surface(stamp)
 
     def move_test_buttons(self):
@@ -3062,9 +3147,9 @@ class Game:
         """A mask of a line 'width' pixels wide along the monsters' path."""
         drawing = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
         for i in range(len(self.path) - 1):
-            pygame.draw.line(drawing, WHITE, self.path[i], self.path[i + 1], width)
+            draw_line(drawing, WHITE, self.path[i], self.path[i + 1], width)
         for point in self.path:
-            pygame.draw.circle(drawing, WHITE, point, width // 2)      # rounds off the corners
+            draw_circle(drawing, WHITE, point, width // 2)      # rounds off the corners
         return pygame.mask.from_surface(drawing)
 
     def make_masks(self):
@@ -3102,7 +3187,7 @@ class Game:
         # alone would let towers be built on them)...
         blocked_file = os.path.join(EFFECTS_DIR, "Map " + str(self.selected_map + 1) + " blocked.png")
         if os.path.exists(blocked_file):
-            blocked = load_image(blocked_file, (WIDTH, HEIGHT))
+            blocked = load_image(blocked_file, (WIDTH, HEIGHT), make_sharp=False)
             self.ground_mask.erase(pygame.mask.from_surface(blocked), (0, 0))
         # ...or in a portal
         if self.selected_map in PORTALS:
@@ -3321,7 +3406,7 @@ class Game:
     def change_screen(self, new_state):
         """Moves to another screen (e.g. "map_select") with a smooth fade instead of a sudden jump.
         It keeps a picture of the screen as it looks now, and draw() fades that picture out over the new screen."""
-        self.old_screen = self.screen.copy()
+        self.old_screen = self.canvas.copy()
         self.state = new_state
         # Change 188: after the tutorial the tutorial map is still chosen, but it has no card on the map select
         # screen - so go back to the first map (otherwise START would start a normal game on the tutorial map)
@@ -3335,7 +3420,7 @@ class Game:
         amount = self.screen_fade_left / SCREEN_FADE_FRAMES     # 1 = all old screen, 0 = all new screen
         amount = amount * amount * (3 - 2 * amount)              # starts slowly and ends slowly
         self.old_screen.set_alpha(int(255 * amount))
-        self.screen.blit(self.old_screen, (0, 0))
+        self.canvas.blit(self.old_screen, (0, 0))
 
     def update(self):
         if self.screen_fade_left > 0:
@@ -3562,28 +3647,28 @@ class Game:
         """Black background with twinkling pixel stars, the sliding Monster Mayhem logo, pixel writing and a
         chunky pixel loading bar that fills up one block at a time (change 144: it used to be smooth writing
         and a plain white bar, which didn't match the pixel-art look of the rest of the game)."""
-        self.screen.fill(BLACK)
+        self.canvas.fill(BLACK)
         self.draw_loading_stars()
         logo_x = self.get_title_x()
-        self.screen.blit(self.title_img, self.title_img.get_rect(center=(logo_x, 250)))
+        self.canvas.blit(self.title_img, self.title_img.get_rect(center=(logo_x, 250)))
         # "LOADING" with 0 to 3 dots, adding one every quarter of a second
         dots = (self.loading_frame // 15) % 4
-        draw_pixel_text(self.screen, "LOADING" + "." * dots, 60, WHITE, (WIDTH // 2, 452))
+        draw_pixel_text(self.canvas, "LOADING" + "." * dots, 60, WHITE, (WIDTH // 2, 452))
         # The bar: a pixel panel with LOADING_BLOCKS blocks inside, lit up as the loading goes on
         frame = pygame.Rect(340, 496, 600, 48)
-        draw_pixel_panel(self.screen, frame, (30, 30, 45, 255))
+        draw_pixel_panel(self.canvas, frame, (30, 30, 45, 255))
         block_gap = 4
         block_width = (frame.width - 16 - block_gap * (LOADING_BLOCKS - 1)) // LOADING_BLOCKS
         lit = self.loading_progress * LOADING_BLOCKS // 100
         for number in range(LOADING_BLOCKS):
             block = pygame.Rect(frame.x + 8 + number * (block_width + block_gap), frame.y + 9, block_width, 30)
             if number < lit:
-                pygame.draw.rect(self.screen, LOADING_BLUE, block)
+                draw_rect(self.canvas, LOADING_BLUE, block)
                 # a lighter strip along the top of each block, so it looks shiny
-                pygame.draw.rect(self.screen, (170, 235, 255), (block.x, block.y, block.width, 6))
+                draw_rect(self.canvas, (170, 235, 255), (block.x, block.y, block.width, 6))
             else:
-                pygame.draw.rect(self.screen, (55, 55, 75), block)
-        draw_pixel_text(self.screen, str(self.loading_progress) + "%", 40, LOADING_BLUE, (WIDTH // 2, 585))
+                draw_rect(self.canvas, (55, 55, 75), block)
+        draw_pixel_text(self.canvas, str(self.loading_progress) + "%", 40, LOADING_BLUE, (WIDTH // 2, 585))
 
     def draw_loading_stars(self):
         """Small square stars on the loading screen. Their places are worked out from their number (not
@@ -3593,7 +3678,7 @@ class Game:
             y = (number * number * 37 + number * 11 + 29) % HEIGHT     # (squared, so they don't line up)
             size = 2 + number % 3 * 2                   # 2, 4 or 6 pixels
             if (self.loading_frame // 20 + number) % 5 != 0:      # each star is off 1 time in 5
-                pygame.draw.rect(self.screen, (90, 90, 130), (x, y, size, size))
+                draw_rect(self.canvas, (90, 90, 130), (x, y, size, size))
 
     def draw_fade(self):
         """Fades in two steps, using a black sheet over the screen (255 = solid black, 0 = invisible)."""
@@ -3607,19 +3692,16 @@ class Game:
             frames_into_step = self.fade_frame - TEXT_FADE_FRAMES
             darkness = 255 - int(255 * frames_into_step / (FADE_FRAMES - TEXT_FADE_FRAMES))
 
-        black_sheet = pygame.Surface((WIDTH, HEIGHT))
-        black_sheet.fill(BLACK)
-        black_sheet.set_alpha(darkness)
-        self.screen.blit(black_sheet, (0, 0))
+        fill_see_through(self.canvas, (0, 0, 0, darkness))       # a black sheet over the screen
 
     def draw_menu(self):
         """Title screen: Welcome to... / title / PLAY."""
-        self.screen.blit(self.background, (0, 0))
+        self.canvas.blit(self.background, (0, 0))
         # Welcome and title are close together so they read as one heading
-        self.screen.blit(self.welcome_img, self.welcome_img.get_rect(center=(WIDTH // 2, 159)))
-        self.screen.blit(self.title_img, self.title_img.get_rect(center=(WIDTH // 2, 294)))
+        self.canvas.blit(self.welcome_img, self.welcome_img.get_rect(center=(WIDTH // 2, 159)))
+        self.canvas.blit(self.title_img, self.title_img.get_rect(center=(WIDTH // 2, 294)))
         # PLAY only grows when the mouse is on it AND the quit pop-up isn't covering it
-        self.play_button.draw(self.screen, can_hover=not self.show_quit_popup)
+        self.play_button.draw(self.canvas, can_hover=not self.show_quit_popup)
 
     def draw_night_falling(self):
         """Transition after clicking PLAY. Both backgrounds are the same scene, so fading from one
@@ -3632,14 +3714,11 @@ class Game:
             self.draw_menu()
 
             # The day scene gets darker (a black sheet that gets less see-through)
-            dark_sheet = pygame.Surface((WIDTH, HEIGHT))
-            dark_sheet.fill(BLACK)
-            dark_sheet.set_alpha(int(170 * amount))
-            self.screen.blit(dark_sheet, (0, 0))
+            fill_see_through(self.canvas, (0, 0, 0, int(170 * amount)))
 
             # The night scene appears over it - "amount * amount" makes it come in later than the darkness
             self.menu_background.set_alpha(int(255 * amount * amount))
-            self.screen.blit(self.menu_background, (0, 0))
+            self.canvas.blit(self.menu_background, (0, 0))
             self.menu_background.set_alpha(255)                    # put it back to solid
         else:
             # Step 2: the main menu, with the night scene on top getting more see-through,
@@ -3648,38 +3727,38 @@ class Game:
             amount = frames_into_step / MENU_APPEAR_FRAMES         # goes from 0 to 1
             self.draw_main_menu()
             self.menu_background.set_alpha(255 - int(255 * amount))
-            self.screen.blit(self.menu_background, (0, 0))
+            self.canvas.blit(self.menu_background, (0, 0))
             self.menu_background.set_alpha(255)
 
     def draw_main_menu(self):
         """Main menu: small title + 4 staggered buttons, on the blood moon background."""
-        self.screen.blit(self.menu_background, (0, 0))
-        self.screen.blit(self.small_title_img, self.small_title_img.get_rect(center=(WIDTH // 2, 160)))
+        self.canvas.blit(self.menu_background, (0, 0))
+        self.canvas.blit(self.small_title_img, self.small_title_img.get_rect(center=(WIDTH // 2, 160)))
         # Buttons only react to the mouse when a pop-up or the settings aren't covering them
         # (change 193: the tutorial question counts too)
         can_hover = (not self.show_quit_popup and not self.show_settings and self.slot_popup is None
                      and not self.show_tutorial_popup)
-        self.battle_button.draw(self.screen, can_hover=can_hover)
-        self.towers_button.draw(self.screen, can_hover=can_hover)
-        self.store_button.draw(self.screen, can_hover=can_hover)
-        self.quit_button.draw(self.screen, can_hover=can_hover)
-        self.settings_button.draw(self.screen, can_hover=can_hover)
+        self.battle_button.draw(self.canvas, can_hover=can_hover)
+        self.towers_button.draw(self.canvas, can_hover=can_hover)
+        self.store_button.draw(self.canvas, can_hover=can_hover)
+        self.quit_button.draw(self.canvas, can_hover=can_hover)
+        self.settings_button.draw(self.canvas, can_hover=can_hover)
         # How many achievements have been unlocked (saved between games)
-        trophy = pygame.transform.scale(self.trophy_icon, (28, 28))
-        self.screen.blit(trophy, trophy.get_rect(center=(WIDTH - 200, HEIGHT - 30)))
+        trophy = resize_picture(self.trophy_icon, (28, 28))
+        self.canvas.blit(trophy, trophy.get_rect(center=(WIDTH - 200, HEIGHT - 30)))
         count = str(len(self.save_data["achievements"])) + "/" + str(len(ACHIEVEMENTS)) + " achievements"
-        draw_pixel_text(self.screen, count, 22, YELLOW, (WIDTH - 100, HEIGHT - 30))
+        draw_pixel_text(self.canvas, count, 22, YELLOW, (WIDTH - 100, HEIGHT - 30))
 
     def draw_coming_soon(self, title):
         """Towers & Monsters opens the Almanac. The Store is still a "coming soon" screen."""
         if title == "Towers & Monsters":
             self.draw_almanac()
             return
-        self.screen.blit(self.menu_background, (0, 0))
-        draw_text(self.screen, title, 80, WHITE, (WIDTH // 2, 250))
-        draw_text(self.screen, "Coming soon", 50, YELLOW, (WIDTH // 2, 340))
+        self.canvas.blit(self.menu_background, (0, 0))
+        draw_text(self.canvas, title, 80, WHITE, (WIDTH // 2, 250))
+        draw_text(self.canvas, "Coming soon", 50, YELLOW, (WIDTH // 2, 340))
         can_hover = not self.show_quit_popup
-        self.back_button.draw(self.screen, can_hover=can_hover)
+        self.back_button.draw(self.canvas, can_hover=can_hover)
 
     # ----- The Store and the loadout (change 150) -----
     def get_shop_card_rect(self):
@@ -3773,84 +3852,82 @@ class Game:
 
     def draw_store_card(self, rect, name, fill):
         """One tower card in the Store: its picture and name."""
-        draw_pixel_panel(self.screen, rect, fill)
+        draw_pixel_panel(self.canvas, rect, fill)
         icon = self.card_icons[name]
-        self.screen.blit(icon, icon.get_rect(center=(rect.centerx, rect.y + 48)))
+        self.canvas.blit(icon, icon.get_rect(center=(rect.centerx, rect.y + 48)))
         title = name
         if name == "Mine":
             title = "Mine"
-        draw_pixel_text(self.screen, title, 18, WHITE, (rect.centerx, rect.bottom - 18))
+        draw_pixel_text(self.canvas, title, 18, WHITE, (rect.centerx, rect.bottom - 18))
 
     def draw_store(self):
         """The Store (change 150): buy the Crystal Mine with coins, and choose your loadout - the 6 towers you
         take into a game, plus Spikes and the Barrier which are always in it."""
-        self.screen.blit(self.menu_background, (0, 0))
-        shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-        shade.fill((0, 0, 0, 110))
-        self.screen.blit(shade, (0, 0))
+        self.canvas.blit(self.menu_background, (0, 0))
+        fill_see_through(self.canvas, (0, 0, 0, 110))
         mouse = get_mouse_position()
-        draw_pixel_text(self.screen, "STORE", 64, YELLOW, (WIDTH // 2, 62))
+        draw_pixel_text(self.canvas, "STORE", 64, YELLOW, (WIDTH // 2, 62))
         # Coins, top right
         coins = make_pixel_text(str(self.save_data["coins"]) + " coins", 30, YELLOW)
-        self.screen.blit(coins, coins.get_rect(midright=(WIDTH - 40, 62)))
-        self.screen.blit(self.coin_icon, self.coin_icon.get_rect(midright=(WIDTH - 50 - coins.get_width(), 62)))
+        self.canvas.blit(coins, coins.get_rect(midright=(WIDTH - 40, 62)), line_up="right")
+        self.canvas.blit(self.coin_icon, self.coin_icon.get_rect(midright=(WIDTH - 50 - coins.get_width(), 62)))
 
         # The Crystal Mine for sale
         item = SHOP_ITEMS["Mine"]
         card = self.get_shop_card_rect()
-        draw_pixel_panel(self.screen, card, (28, 40, 60, 235))
+        draw_pixel_panel(self.canvas, card, (28, 40, 60, 235))
         picture = fit_picture(self.icons["Mine"], 130, 110)
-        self.screen.blit(picture, picture.get_rect(center=(card.centerx, card.y + 75)))
-        draw_pixel_text(self.screen, item["title"], 32, WHITE, (card.centerx, card.y + 155))
+        self.canvas.blit(picture, picture.get_rect(center=(card.centerx, card.y + 75)))
+        draw_pixel_text(self.canvas, item["title"], 32, WHITE, (card.centerx, card.y + 155))
         y = card.y + 192
         for line in item["lines"]:
-            draw_pixel_text(self.screen, line, 20, (210, 210, 230), (card.centerx, y))
+            draw_pixel_text(self.canvas, line, 20, (210, 210, 230), (card.centerx, y))
             y = y + 26
         button = self.get_buy_button_rect()
         if "Mine" in self.save_data["owned"]:
-            draw_pixel_panel(self.screen, button, (40, 120, 50, 255))
-            draw_pixel_text(self.screen, "BOUGHT", 26, WHITE, button.center)
+            draw_pixel_panel(self.canvas, button, (40, 120, 50, 255))
+            draw_pixel_text(self.canvas, "BOUGHT", 26, WHITE, button.center)
         elif self.save_data["coins"] >= item["price"]:
             if button.collidepoint(mouse):
-                draw_pixel_panel(self.screen, button, (200, 150, 40, 255))
+                draw_pixel_panel(self.canvas, button, (200, 150, 40, 255))
             else:
-                draw_pixel_panel(self.screen, button, (170, 120, 30, 255))
-            draw_pixel_text(self.screen, "BUY - " + str(item["price"]) + " coins", 24, WHITE, button.center)
+                draw_pixel_panel(self.canvas, button, (170, 120, 30, 255))
+            draw_pixel_text(self.canvas, "BUY - " + str(item["price"]) + " coins", 24, WHITE, button.center)
         else:
-            draw_pixel_panel(self.screen, button, (70, 70, 80, 255))
-            draw_pixel_text(self.screen, str(item["price"]) + " coins needed", 22, (190, 190, 190), button.center)
+            draw_pixel_panel(self.canvas, button, (70, 70, 80, 255))
+            draw_pixel_text(self.canvas, str(item["price"]) + " coins needed", 22, (190, 190, 190), button.center)
 
         # The loadout
-        draw_pixel_text(self.screen, "YOUR LOADOUT", 30, WHITE, (830, 160))
+        draw_pixel_text(self.canvas, "YOUR LOADOUT", 30, WHITE, (830, 160))
         menu_order = self.get_menu_order()
         for number in range(len(menu_order)):
             slot = self.get_loadout_slot_rect(number)
             if number >= TOWER_SLOTS:
                 self.draw_store_card(slot, menu_order[number], (45, 45, 50, 235))      # fixed: darker
-                draw_pixel_text(self.screen, "FIXED", 14, (200, 200, 200), (slot.centerx, slot.y + 12))
+                draw_pixel_text(self.canvas, "FIXED", 14, (200, 200, 200), (slot.centerx, slot.y + 12))
             else:
                 fill = (40, 50, 80, 235)
                 if self.store_picked is not None and slot.collidepoint(mouse):
                     fill = (70, 90, 140, 235)                                       # can drop it here
                 self.draw_store_card(slot, menu_order[number], fill)
-            draw_pixel_text(self.screen, str(number + 1), 16, YELLOW, (slot.right - 10, slot.y + 12))
+            draw_pixel_text(self.canvas, str(number + 1), 16, YELLOW, (slot.right - 10, slot.y + 12))
 
         # Every tower the player has
-        draw_pixel_text(self.screen, "YOUR TOWERS", 30, WHITE, (830, 390))
+        draw_pixel_text(self.canvas, "YOUR TOWERS", 30, WHITE, (830, 390))
         owned = self.get_owned_towers()
         for number in range(len(owned)):
             card = self.get_owned_card_rect(number)
             self.draw_store_card(card, owned[number], (40, 50, 80, 235))
             if owned[number] in self.save_data["loadout"]:
-                draw_pixel_text(self.screen, "IN", 14, GREEN, (card.x + 12, card.y + 12))
+                draw_pixel_text(self.canvas, "IN", 14, GREEN, (card.x + 12, card.y + 12))
             if owned[number] == self.store_picked:
-                pygame.draw.rect(self.screen, YELLOW, card.inflate(6, 6), 3)
-        draw_pixel_text(self.screen, "Click a tower, then a loadout slot to swap it in", 20, (210, 210, 230),
+                draw_rect(self.canvas, YELLOW, card.inflate(6, 6), 3)
+        draw_pixel_text(self.canvas, "Click a tower, then a loadout slot to swap it in", 20, (210, 210, 230),
                         (830, 560))
         if self.store_message_timer > 0:
             self.store_message_timer = self.store_message_timer - 1
-            draw_pixel_text(self.screen, self.store_message, 24, YELLOW, (830, 600))
-        self.back_button.draw(self.screen, can_hover=not self.show_quit_popup)
+            draw_pixel_text(self.canvas, self.store_message, 24, YELLOW, (830, 600))
+        self.back_button.draw(self.canvas, can_hover=not self.show_quit_popup)
 
     # ----- Save slots (change 174): 3 for every map -----
     def get_slots(self, map_number):
@@ -4054,30 +4131,28 @@ class Game:
 
     def draw_slot_popup(self):
         """The save slots: 3 rows, each showing the difficulty and how far that game got (or Empty)."""
-        overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-        overlay.fill((0, 0, 0, 170))
-        self.screen.blit(overlay, (0, 0))
+        fill_see_through(self.canvas, (0, 0, 0, 170))       # darkens everything behind it
         mouse = get_mouse_position()
         panel = pygame.Rect(WIDTH // 2 - 370, 90, 740, 600)
-        draw_pixel_panel(self.screen, panel, (25, 18, 40, 250))
+        draw_pixel_panel(self.canvas, panel, (25, 18, 40, 250))
         if self.slot_popup == "save":
             title = "SAVE GAME"
             subtitle = "Pick a slot. Saving over a used slot replaces that game."
         else:
             title = "CONTINUE OR NEW GAME?"
             subtitle = "Pick a saved game to carry on with, or start a new one."
-        draw_pixel_text(self.screen, title, 48, YELLOW, (WIDTH // 2, 135))
-        draw_pixel_text(self.screen, subtitle, 20, (210, 210, 230), (WIDTH // 2, 178))
+        draw_pixel_text(self.canvas, title, 48, YELLOW, (WIDTH // 2, 135))
+        draw_pixel_text(self.canvas, subtitle, 20, (210, 210, 230), (WIDTH // 2, 178))
         slots = self.get_slots(self.selected_map)
         for number in range(SAVE_SLOTS):
             rect = self.get_slot_rect(number)
             if rect.collidepoint(mouse):
-                draw_pixel_panel(self.screen, rect, (60, 70, 120, 255))
+                draw_pixel_panel(self.canvas, rect, (60, 70, 120, 255))
             else:
-                draw_pixel_panel(self.screen, rect, (40, 50, 80, 255))
-            draw_pixel_text(self.screen, "Slot " + str(number + 1), 28, WHITE, (rect.x + 70, rect.centery))
+                draw_pixel_panel(self.canvas, rect, (40, 50, 80, 255))
+            draw_pixel_text(self.canvas, "Slot " + str(number + 1), 28, WHITE, (rect.x + 70, rect.centery))
             if slots[number] is None:
-                draw_pixel_text(self.screen, "Empty", 28, (150, 150, 170), (rect.x + 360, rect.centery))
+                draw_pixel_text(self.canvas, "Empty", 28, (150, 150, 170), (rect.x + 360, rect.centery))
             else:
                 words = self.describe_slot(slots[number])
                 if self.slot_confirm == number:
@@ -4085,47 +4160,45 @@ class Game:
                     colour = (255, 120, 90)
                 else:
                     colour = WHITE
-                draw_pixel_text(self.screen, words, 22, colour, (rect.x + 385, rect.centery))
+                draw_pixel_text(self.canvas, words, 22, colour, (rect.x + 385, rect.centery))
         if self.slot_popup == "load":
             rect = self.get_slot_new_rect()
             if rect.collidepoint(mouse):
-                draw_pixel_panel(self.screen, rect, (60, 150, 70, 255))
+                draw_pixel_panel(self.canvas, rect, (60, 150, 70, 255))
             else:
-                draw_pixel_panel(self.screen, rect, (40, 120, 50, 255))
-            draw_pixel_text(self.screen, "START A NEW GAME", 28, WHITE, rect.center)
+                draw_pixel_panel(self.canvas, rect, (40, 120, 50, 255))
+            draw_pixel_text(self.canvas, "START A NEW GAME", 28, WHITE, rect.center)
             cancel = self.get_slot_cancel_rect().move(0, 80)
-            draw_pixel_panel(self.screen, cancel, (110, 50, 50, 255))
-            draw_pixel_text(self.screen, "BACK", 26, WHITE, cancel.center)
+            draw_pixel_panel(self.canvas, cancel, (110, 50, 50, 255))
+            draw_pixel_text(self.canvas, "BACK", 26, WHITE, cancel.center)
         else:
             cancel = self.get_slot_cancel_rect()
-            draw_pixel_panel(self.screen, cancel, (110, 50, 50, 255))
-            draw_pixel_text(self.screen, "CANCEL", 26, WHITE, cancel.center)
+            draw_pixel_panel(self.canvas, cancel, (110, 50, 50, 255))
+            draw_pixel_text(self.canvas, "CANCEL", 26, WHITE, cancel.center)
         if self.slot_message != "":
-            draw_pixel_text(self.screen, self.slot_message, 24, (255, 120, 90), (WIDTH // 2, 512))
+            draw_pixel_text(self.canvas, self.slot_message, 24, (255, 120, 90), (WIDTH // 2, 512))
 
     def draw_tutorial_popup(self):
         """Change 178: "Do you want to play a tutorial first?" with Yes / No."""
-        overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-        overlay.fill((0, 0, 0, 150))
-        self.screen.blit(overlay, (0, 0))
+        fill_see_through(self.canvas, (0, 0, 0, 150))       # darkens everything behind it
         # (change 190: taller than the quit pop-up, so the tick box is inside it)
         panel = pygame.Rect(self.popup_rect.x, self.popup_rect.y, self.popup_rect.width, TUTORIAL_POPUP_HEIGHT)
-        pygame.draw.rect(self.screen, DARK_GREY, panel, border_radius=16)
-        pygame.draw.rect(self.screen, WHITE, panel, 4, border_radius=16)
-        draw_pixel_text(self.screen, "Play the tutorial first?", 48, WHITE, (WIDTH // 2, HEIGHT // 2 - 60))
-        draw_pixel_text(self.screen, "10 easy waves that show you everything", 24, YELLOW, (WIDTH // 2, HEIGHT // 2 - 20))
-        self.yes_button.draw(self.screen)
-        self.no_button.draw(self.screen)
+        draw_rect(self.canvas, DARK_GREY, panel, border_radius=16)
+        draw_rect(self.canvas, WHITE, panel, 4, border_radius=16)
+        draw_pixel_text(self.canvas, "Play the tutorial first?", 48, WHITE, (WIDTH // 2, HEIGHT // 2 - 60))
+        draw_pixel_text(self.canvas, "10 easy waves that show you everything", 24, YELLOW, (WIDTH // 2, HEIGHT // 2 - 20))
+        self.yes_button.draw(self.canvas)
+        self.no_button.draw(self.canvas)
         # The tick box: "Don't show this again" (the tutorial is still on the map select screen)
         area = self.get_dont_show_rect()
         box = pygame.Rect(area.x, area.y + 4, 24, 24)
-        pygame.draw.rect(self.screen, (15, 15, 15), box)
-        pygame.draw.rect(self.screen, WHITE, box, 2)
+        draw_rect(self.canvas, (15, 15, 15), box)
+        draw_rect(self.canvas, WHITE, box, 2)
         if self.save_data["hide_tutorial_prompt"]:
-            pygame.draw.line(self.screen, (120, 255, 130), (box.x + 4, box.centery), (box.x + 10, box.bottom - 5), 4)
-            pygame.draw.line(self.screen, (120, 255, 130), (box.x + 10, box.bottom - 5), (box.right - 4, box.y + 4), 4)
+            draw_line(self.canvas, (120, 255, 130), (box.x + 4, box.centery), (box.x + 10, box.bottom - 5), 4)
+            draw_line(self.canvas, (120, 255, 130), (box.x + 10, box.bottom - 5), (box.right - 4, box.y + 4), 4)
         words = make_pixel_text("Don't show this again", 24, WHITE)
-        self.screen.blit(words, words.get_rect(midleft=(box.right + 12, box.centery)))
+        self.canvas.blit(words, words.get_rect(midleft=(box.right + 12, box.centery)), line_up="left")
 
     def get_dont_show_rect(self):
         """The tick box and its writing - clicking anywhere on it ticks or unticks it."""
@@ -4146,45 +4219,39 @@ class Game:
 
     def draw_tutorial_end(self):
         """The end of the tutorial: a motivational line, the coins won and a Quit button back to the menu."""
-        overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-        overlay.fill((0, 0, 0, 170))
-        self.screen.blit(overlay, (0, 0))
+        fill_see_through(self.canvas, (0, 0, 0, 170))       # darkens everything behind it
         panel = pygame.Rect(WIDTH // 2 - 430, 150, 860, 440)
-        draw_pixel_panel(self.screen, panel, (30, 20, 50, 245))
-        draw_pixel_text(self.screen, "TUTORIAL COMPLETE!", 64, YELLOW, (WIDTH // 2, 210))
+        draw_pixel_panel(self.canvas, panel, (30, 20, 50, 245))
+        draw_pixel_text(self.canvas, "TUTORIAL COMPLETE!", 64, YELLOW, (WIDTH // 2, 210))
         for number in range(3):
-            self.screen.blit(self.star_picture, self.star_picture.get_rect(center=(WIDTH // 2 - 80 + number * 80, 300)))
+            self.canvas.blit(self.star_picture, self.star_picture.get_rect(center=(WIDTH // 2 - 80 + number * 80, 300)))
         y = 380
         for line in wrap_text(self.tutorial_quote, 48):
-            draw_pixel_text(self.screen, line, 26, WHITE, (WIDTH // 2, y))
+            draw_pixel_text(self.canvas, line, 26, WHITE, (WIDTH // 2, y))
             y = y + 36
         if self.coins_earned > 0:
-            draw_pixel_text(self.screen, "+" + str(self.coins_earned) + " coins for the Store!", 28, YELLOW, (WIDTH // 2, 480))
-        self.tutorial_quit_button.draw(self.screen)
+            draw_pixel_text(self.canvas, "+" + str(self.coins_earned) + " coins for the Store!", 28, YELLOW, (WIDTH // 2, 480))
+        self.tutorial_quit_button.draw(self.canvas)
 
     def draw_quit_popup(self):
         """Darkens the screen and shows Are you sure? with Yes / No."""
-        overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-        overlay.fill((0, 0, 0, 150))
-        self.screen.blit(overlay, (0, 0))
-        pygame.draw.rect(self.screen, DARK_GREY, self.popup_rect, border_radius=16)
-        pygame.draw.rect(self.screen, WHITE, self.popup_rect, 4, border_radius=16)
+        fill_see_through(self.canvas, (0, 0, 0, 150))       # darkens everything behind it
+        draw_rect(self.canvas, DARK_GREY, self.popup_rect, border_radius=16)
+        draw_rect(self.canvas, WHITE, self.popup_rect, 4, border_radius=16)
         # (change 161: pixel writing, to match the pixel-art buttons - it was the normal smooth font)
-        draw_pixel_text(self.screen, "Are you sure you want to leave?", 48, WHITE, (WIDTH // 2, HEIGHT // 2 - 60))
+        draw_pixel_text(self.canvas, "Are you sure you want to leave?", 48, WHITE, (WIDTH // 2, HEIGHT // 2 - 60))
         if self.state == "playing":
-            draw_pixel_text(self.screen, "You will lose this game's progress", 28, YELLOW,
+            draw_pixel_text(self.canvas, "You will lose this game's progress", 28, YELLOW,
                             (WIDTH // 2, HEIGHT // 2 - 20))
-        self.yes_button.draw(self.screen)
-        self.no_button.draw(self.screen)
+        self.yes_button.draw(self.canvas)
+        self.no_button.draw(self.canvas)
 
     def draw_settings(self):
         """Darkens the screen and shows the settings panel with a label next to each option."""
-        overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-        overlay.fill((0, 0, 0, 150))
-        self.screen.blit(overlay, (0, 0))
-        pygame.draw.rect(self.screen, DARK_GREY, self.settings_rect, border_radius=16)
-        pygame.draw.rect(self.screen, WHITE, self.settings_rect, 4, border_radius=16)
-        draw_text(self.screen, "Settings", 52, WHITE, (WIDTH // 2, self.settings_rect.y + 40))
+        fill_see_through(self.canvas, (0, 0, 0, 150))       # darkens everything behind it
+        draw_rect(self.canvas, DARK_GREY, self.settings_rect, border_radius=16)
+        draw_rect(self.canvas, WHITE, self.settings_rect, 4, border_radius=16)
+        draw_text(self.canvas, "Settings", 52, WHITE, (WIDTH // 2, self.settings_rect.y + 40))
 
         # Sound: show whichever button matches the current setting
         if self.sound_on:
@@ -4204,85 +4271,85 @@ class Game:
 
         # Each option: the icon, with its name written to the right of it
         for button in buttons_to_draw:
-            button.draw(self.screen, can_hover=can_hover)
+            button.draw(self.canvas, can_hover=can_hover)
             label = make_pixel_text(button.text, 40, WHITE)        # (pixel writing - change 163)
-            self.screen.blit(label, (button.rect.right + 20, button.rect.centery - label.get_height() // 2))
+            self.canvas.blit(label, (button.rect.right + 20, button.rect.centery - label.get_height() // 2),
+                             line_up="left")
 
-        self.close_settings_button.draw(self.screen, can_hover=can_hover)
-        self.save_button.draw(self.screen, can_hover=can_hover)
+        self.close_settings_button.draw(self.canvas, can_hover=can_hover)
+        self.save_button.draw(self.canvas, can_hover=can_hover)
         label = make_pixel_text(self.save_button.text, 40, WHITE)
-        self.screen.blit(label, (self.save_button.rect.right + 15, self.save_button.rect.centery - label.get_height() // 2))
+        self.canvas.blit(label, (self.save_button.rect.right + 15, self.save_button.rect.centery - label.get_height() // 2),
+                         line_up="left")
 
         if self.state == "playing":
-            draw_text(self.screen, "Game paused", 32, YELLOW, (WIDTH // 2, self.settings_rect.bottom + 30))
+            draw_text(self.canvas, "Game paused", 32, YELLOW, (WIDTH // 2, self.settings_rect.bottom + 30))
 
     def draw_help(self):
         """A small panel on top of the settings. The real help will be added later."""
-        overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-        overlay.fill((0, 0, 0, 120))
-        self.screen.blit(overlay, (0, 0))
-        pygame.draw.rect(self.screen, DARK_GREY, self.help_rect, border_radius=16)
-        pygame.draw.rect(self.screen, WHITE, self.help_rect, 4, border_radius=16)
-        draw_text(self.screen, "Help", 52, WHITE, (WIDTH // 2, self.help_rect.y + 40))
-        draw_text(self.screen, "Coming soon!", 44, YELLOW, (WIDTH // 2, self.help_rect.y + 115))
-        draw_text(self.screen, "Press X or Esc to go back", 26, (180, 180, 180), (WIDTH // 2, self.help_rect.y + 175))
-        self.help_close_button.draw(self.screen)
+        fill_see_through(self.canvas, (0, 0, 0, 120))       # darkens everything behind it
+        draw_rect(self.canvas, DARK_GREY, self.help_rect, border_radius=16)
+        draw_rect(self.canvas, WHITE, self.help_rect, 4, border_radius=16)
+        draw_text(self.canvas, "Help", 52, WHITE, (WIDTH // 2, self.help_rect.y + 40))
+        draw_text(self.canvas, "Coming soon!", 44, YELLOW, (WIDTH // 2, self.help_rect.y + 115))
+        draw_text(self.canvas, "Press X or Esc to go back", 26, (180, 180, 180), (WIDTH // 2, self.help_rect.y + 175))
+        self.help_close_button.draw(self.canvas)
 
     def draw_map_select(self):
-        self.tutorial_button.draw(self.screen, can_hover=not self.show_quit_popup)
+        self.tutorial_button.draw(self.canvas, can_hover=not self.show_quit_popup)
         # Same blood moon background as the main menu, made darker
-        self.screen.blit(self.menu_background, (0, 0))
-        self.screen.blit(self.dark_shade, (0, 0))
-        self.screen.blit(self.choose_map_heading, self.choose_map_heading.get_rect(center=(WIDTH // 2, 58)))
+        self.canvas.blit(self.menu_background, (0, 0))
+        self.canvas.blit(self.dark_shade, (0, 0))
+        self.canvas.blit(self.choose_map_heading, self.choose_map_heading.get_rect(center=(WIDTH // 2, 58)))
         can_hover = not self.show_quit_popup
         for i in range(len(self.map_boxes)):
             box = self.map_boxes[i]
             if i == self.selected_map:
                 box = box.move(0, -6)                                     # the chosen card lifts up a little
-                self.screen.blit(self.card_glow, (box.x - 10, box.y - 10))
+                self.canvas.blit(self.card_glow, (box.x - 10, box.y - 10))
             # Map picture goes inside the frame's hole (or a grey box if there isn't a picture)
             picture_area = pygame.Rect(box.x + 12, box.y + 12, 336, 188)
             if i < len(self.map_previews):
-                self.screen.blit(self.map_previews[i], picture_area)
+                self.canvas.blit(self.map_previews[i], picture_area)
             else:
-                pygame.draw.rect(self.screen, GREY, picture_area)
+                draw_rect(self.canvas, GREY, picture_area)
             # Gold frame = chosen, lighter frame = mouse is over it, otherwise the normal frame
             if i == self.selected_map:
-                self.screen.blit(self.card_frame_selected, box)
+                self.canvas.blit(self.card_frame_selected, box)
                 name = self.map_names_selected[i]
             elif can_hover and box.collidepoint(get_mouse_position()):
-                self.screen.blit(self.card_frame_hover, box)
+                self.canvas.blit(self.card_frame_hover, box)
                 name = self.map_names[i]
             else:
-                self.screen.blit(self.card_frame, box)
+                self.canvas.blit(self.card_frame, box)
                 name = self.map_names[i]
-            self.screen.blit(name, name.get_rect(center=(box.centerx, box.y + 228)))     # on the name plate
+            self.canvas.blit(name, name.get_rect(center=(box.centerx, box.y + 228)))     # on the name plate
 
-        self.screen.blit(self.difficulty_heading, self.difficulty_heading.get_rect(center=(WIDTH // 2, 404)))
+        self.canvas.blit(self.difficulty_heading, self.difficulty_heading.get_rect(center=(WIDTH // 2, 404)))
         for button in self.difficulty_buttons:
             if button.text == self.selected_difficulty:
-                button.draw(self.screen, selected=True, can_hover=can_hover)
+                button.draw(self.canvas, selected=True, can_hover=can_hover)
             else:
-                button.draw(self.screen, selected=False, can_hover=can_hover)
-        draw_outlined_text(self.screen, DIFFICULTY_DESCRIPTIONS[self.selected_difficulty], 32, WHITE, (WIDTH // 2, 538))
+                button.draw(self.canvas, selected=False, can_hover=can_hover)
+        draw_outlined_text(self.canvas, DIFFICULTY_DESCRIPTIONS[self.selected_difficulty], 32, WHITE, (WIDTH // 2, 538))
         if self.offers_modes:
             for button in self.mode_buttons:
-                button.draw(self.screen, selected=(button.text == self.selected_mode), can_hover=can_hover)
-        self.back_button.draw(self.screen, can_hover=can_hover)
-        self.start_button.draw(self.screen, can_hover=can_hover)
+                button.draw(self.canvas, selected=(button.text == self.selected_mode), can_hover=can_hover)
+        self.back_button.draw(self.canvas, can_hover=can_hover)
+        self.start_button.draw(self.canvas, can_hover=can_hover)
 
     def draw_map(self):
         """Draws the map with its moving parts: flowing water, portals, pond bubbles and the front layer.
         (Kept in its own method so it can be used on its own.)"""
-        self.screen.blit(self.game_map, (0, 0))
+        self.canvas.blit(self.game_map, (0, 0))
         for water in self.flowing_water:
-            water.draw(self.screen)
+            water.draw(self.canvas)
         for portal in self.portals:
-            portal.draw(self.screen)
+            portal.draw(self.canvas)
         for bubble in self.bubbles:
-            bubble.draw(self.screen)
+            bubble.draw(self.canvas)
         if self.map_front is not None:
-            self.screen.blit(self.map_front, (0, 0))      # drawn after the bubbles, so it hides them
+            self.canvas.blit(self.map_front, (0, 0))      # drawn after the bubbles, so it hides them
         self.draw_start_arrow()
 
     def draw_start_arrow(self):
@@ -4315,7 +4382,7 @@ class Game:
             for column in range(len(shape[row])):
                 if shape[row][column] == "X":
                     x = start_x - (len(shape[row]) * size) // 2 + column * size
-                    pygame.draw.rect(self.screen, BLACK, (x - 2, y - 2, size + 4, size + 4))
+                    draw_rect(self.canvas, BLACK, (x - 2, y - 2, size + 4, size + 4))
         for row in range(len(shape)):
             if direction == 1:
                 y = top + row * size
@@ -4324,10 +4391,10 @@ class Game:
             for column in range(len(shape[row])):
                 if shape[row][column] == "X":
                     x = start_x - (len(shape[row]) * size) // 2 + column * size
-                    pygame.draw.rect(self.screen, (255, 90, 70), (x, y, size, size))
+                    draw_rect(self.canvas, (255, 90, 70), (x, y, size, size))
         label_y = top - 18 if direction == 1 else tip_y + len(shape) * size + 18
         label_x = min(max(start_x, 45), WIDTH - 45)         # (kept on the screen when the portal is at the edge)
-        draw_pixel_text(self.screen, "START", 24, WHITE, (label_x, label_y))
+        draw_pixel_text(self.canvas, "START", 24, WHITE, (label_x, label_y))
 
     # ----- "vs AI", sending monsters, and the box for a chosen tower (upgrades and Sell) -----
     def check_winner(self):
@@ -4481,9 +4548,9 @@ class Game:
             return
         thing = self.selected
         mouse = get_mouse_position()
-        pygame.draw.rect(self.screen, (25, 25, 25), panel, border_radius=10)
-        pygame.draw.rect(self.screen, WHITE, panel, 2, border_radius=10)
-        draw_text(self.screen, self.get_tower_title(thing), 32, WHITE, (panel.centerx, panel.y + 22))
+        draw_rect(self.canvas, (25, 25, 25), panel, border_radius=10)
+        draw_rect(self.canvas, WHITE, panel, 2, border_radius=10)
+        draw_text(self.canvas, self.get_tower_title(thing), 32, WHITE, (panel.centerx, panel.y + 22))
         lines = []
         if thing in self.player.towers:
             if thing.kind == "Support":
@@ -4511,7 +4578,7 @@ class Game:
         y = panel.y + 44
         for line in lines:
             text = make_pixel_text(line, 20, (220, 220, 220))          # (pixel writing - change 163)
-            self.screen.blit(text, text.get_rect(center=(panel.centerx, y + 10)))
+            self.canvas.blit(text, text.get_rect(center=(panel.centerx, y + 10)))
             y = y + 22
 
         # The two upgrade paths (change 142): each button shows the NEXT tier to buy on that path - its name,
@@ -4533,39 +4600,39 @@ class Game:
                     colour = (85, 85, 85)
                 else:
                     colour = (55, 55, 55)
-                pygame.draw.rect(self.screen, colour, button, border_radius=8)
+                draw_rect(self.canvas, colour, button, border_radius=8)
                 if not maxed and affordable:
-                    pygame.draw.rect(self.screen, YELLOW, button, 2, border_radius=8)
+                    draw_rect(self.canvas, YELLOW, button, 2, border_radius=8)
                 name_text = make_pixel_text(upgrade["name"], 24, WHITE)
-                self.screen.blit(name_text, (button.x + 10, button.y + 8))
+                self.canvas.blit(name_text, (button.x + 10, button.y + 8), line_up="left")
                 if maxed:
                     price_text = make_pixel_text("MAX", 22, (170, 255, 170))
                 elif affordable:
                     price_text = make_pixel_text(str(upgrade["cost"]), 24, YELLOW)
                 else:
                     price_text = make_pixel_text(str(upgrade["cost"]), 24, RED)
-                self.screen.blit(price_text, (button.right - 10 - price_text.get_width(), button.y + 8))
+                self.canvas.blit(price_text, (button.right - 10 - price_text.get_width(), button.y + 8), line_up="right")
                 description = make_pixel_text(upgrade["description"], 19, (200, 200, 200))
                 if description.get_width() > button.width - 20:      # too long to fit: use smaller writing
                     description = make_pixel_text(upgrade["description"], 17, (200, 200, 200))
-                self.screen.blit(description, (button.x + 10, button.y + 38))
+                self.canvas.blit(description, (button.x + 10, button.y + 38), line_up="left")
                 # The tier boxes
                 for box_tier in range(len(path)):
                     box = self.get_tier_box(button, box_tier)
                     if box_tier < tier:
-                        pygame.draw.rect(self.screen, (70, 190, 80), box, border_radius=4)
-                        pygame.draw.rect(self.screen, (170, 255, 170), box, 2, border_radius=4)
+                        draw_rect(self.canvas, (70, 190, 80), box, border_radius=4)
+                        draw_rect(self.canvas, (170, 255, 170), box, 2, border_radius=4)
                     else:
-                        pygame.draw.rect(self.screen, (80, 80, 80), box, border_radius=4)
-                        pygame.draw.rect(self.screen, (130, 130, 130), box, 2, border_radius=4)
+                        draw_rect(self.canvas, (80, 80, 80), box, border_radius=4)
+                        draw_rect(self.canvas, (130, 130, 130), box, 2, border_radius=4)
 
         # Sell: gives back SELL_RATE of everything spent on it
         button = self.get_sell_button(panel)
         if button.collidepoint(mouse):
-            pygame.draw.rect(self.screen, (220, 70, 70), button, border_radius=8)
+            draw_rect(self.canvas, (220, 70, 70), button, border_radius=8)
         else:
-            pygame.draw.rect(self.screen, RED, button, border_radius=8)
-        draw_text(self.screen, "Sell for " + str(self.player.get_sell_price(thing)), 28, WHITE, button.center)
+            draw_rect(self.canvas, RED, button, border_radius=8)
+        draw_text(self.canvas, "Sell for " + str(self.player.get_sell_price(thing)), 28, WHITE, button.center)
 
     def draw_side_menu(self):
         """Solo: the Build menu. "vs AI": the Build / Send tabs on top - Build is the Build menu, Send has a card
@@ -4579,25 +4646,23 @@ class Game:
             self.draw_send_menu()
         # The two tabs, drawn over the menu's heading
         panel = self.get_menu_rect()
-        pygame.draw.rect(self.screen, (30, 30, 30), (panel.x, panel.y, panel.width, 44))
+        draw_rect(self.canvas, (30, 30, 30), (panel.x, panel.y, panel.width, 44))
         for number in range(2):
             name = ["Build", "Send"][number]
             tab = self.get_tab_button(number)
             if name == self.menu_page:
-                pygame.draw.rect(self.screen, (90, 90, 90), tab, border_radius=8)
-                pygame.draw.rect(self.screen, YELLOW, tab, 2, border_radius=8)
+                draw_rect(self.canvas, (90, 90, 90), tab, border_radius=8)
+                draw_rect(self.canvas, YELLOW, tab, 2, border_radius=8)
             else:
-                pygame.draw.rect(self.screen, (55, 55, 55), tab, border_radius=8)
-            draw_text(self.screen, name, 28, WHITE, tab.center)
+                draw_rect(self.canvas, (55, 55, 55), tab, border_radius=8)
+            draw_text(self.canvas, name, 28, WHITE, tab.center)
 
     def draw_send_menu(self):
         """The Send tab: a card for each monster - its picture, name, cost and the income it adds.
         Cards for monsters that haven't appeared in the waves yet are greyed out with the wave they unlock on."""
         mouse = get_mouse_position()
         panel = self.get_menu_rect()
-        panel_surface = pygame.Surface((panel.width, panel.height), pygame.SRCALPHA)
-        panel_surface.fill((30, 30, 30, 225))
-        self.screen.blit(panel_surface, (panel.x, panel.y))
+        fill_see_through(self.canvas, (30, 30, 30, 225), panel)
         sendable = self.get_sendable()
         for number in range(len(SEND_ORDER)):
             name = SEND_ORDER[number]
@@ -4609,26 +4674,26 @@ class Game:
                 card_colour = (90, 90, 90)
             else:
                 card_colour = (60, 60, 60)
-            pygame.draw.rect(self.screen, card_colour, card, border_radius=8)
+            draw_rect(self.canvas, card_colour, card, border_radius=8)
             if affordable:
-                pygame.draw.rect(self.screen, YELLOW, card, 2, border_radius=8)
+                draw_rect(self.canvas, YELLOW, card, 2, border_radius=8)
             else:
-                pygame.draw.rect(self.screen, (110, 110, 110), card, 2, border_radius=8)
-            pygame.draw.rect(self.screen, (135, 140, 145), (card.x + 6, card.y + 7, card.width - 12, 76),
+                draw_rect(self.canvas, (110, 110, 110), card, 2, border_radius=8)
+            draw_rect(self.canvas, (135, 140, 145), (card.x + 6, card.y + 7, card.width - 12, 76),
                              border_radius=6)
             icon = self.send_icons[name]
-            self.screen.blit(icon, icon.get_rect(center=(card.centerx, card.y + 45)))
-            draw_text(self.screen, name, 24, WHITE, (card.centerx, card.y + 96))
+            self.canvas.blit(icon, icon.get_rect(center=(card.centerx, card.y + 45)))
+            draw_text(self.canvas, name, 24, WHITE, (card.centerx, card.y + 96))
             if not unlocked:
-                draw_text(self.screen, "Wave " + str(self.get_unlock_wave(name)), 24, (170, 170, 170),
+                draw_text(self.canvas, "Wave " + str(self.get_unlock_wave(name)), 24, (170, 170, 170),
                           (card.centerx, card.y + 120))
             else:
                 if affordable:
                     cost_colour = YELLOW
                 else:
                     cost_colour = RED
-                draw_text(self.screen, str(details["cost"]), 26, cost_colour, (card.centerx, card.y + 118))
-                draw_text(self.screen, "+" + str(details["income"]) + " a wave", 18, (140, 230, 140),
+                draw_text(self.canvas, str(details["cost"]), 26, cost_colour, (card.centerx, card.y + 118))
+                draw_text(self.canvas, "+" + str(details["income"]) + " a wave", 18, (140, 230, 140),
                           (card.centerx, card.y + 136))
 
     def draw_rival_view(self):
@@ -4641,17 +4706,20 @@ class Game:
             full_size = self.game_map.copy()                # the map without the moving water (it's tiny anyway)
             self.rival.draw(full_size)
             self.rival_view = pygame.transform.smoothscale(full_size, (width, height))
-        self.screen.blit(self.rival_view, (x, y))
-        pygame.draw.rect(self.screen, BLACK, (x - 2, y - 2, width + 4, height + 4), 3)
+            if get_render_scale() != 1:
+                # its sharp copy is shrunk straight from the full-size picture, so it is as sharp as it can be
+                set_sharp(self.rival_view, pygame.transform.smoothscale(full_size, get_sharp_size((width, height))))
+        self.canvas.blit(self.rival_view, (x, y))
+        draw_rect(self.canvas, BLACK, (x - 2, y - 2, width + 4, height + 4), 3)
         # The AI's health bar along the bottom of the picture, and a label
         filled = int(width * self.rival.health / START_HEALTH)
-        pygame.draw.rect(self.screen, HEALTH_EMPTY, (x, y + height - 10, width, 10))
-        pygame.draw.rect(self.screen, HEALTH_RED, (x, y + height - 10, filled, 10))
+        draw_rect(self.canvas, HEALTH_EMPTY, (x, y + height - 10, width, 10))
+        draw_rect(self.canvas, HEALTH_RED, (x, y + height - 10, filled, 10))
         label = "AI: " + str(self.rival.health) + " health, " + str(self.rival.crystals) + " crystals"
-        draw_outlined_text(self.screen, label, 22, WHITE, (x + width // 2, y + 14))
+        draw_outlined_text(self.canvas, label, 22, WHITE, (x + width // 2, y + 14))
         if self.ai.last_sent != "":
-            draw_outlined_text(self.screen, "Last sent you: " + self.ai.last_sent, 18, YELLOW, (x + width // 2, y + 34))
-        draw_outlined_text(self.screen, "Tab = watch the AI", 18, (210, 210, 210), (x + width // 2, y + height - 24))
+            draw_outlined_text(self.canvas, "Last sent you: " + self.ai.last_sent, 18, YELLOW, (x + width // 2, y + 34))
+        draw_outlined_text(self.canvas, "Tab = watch the AI", 18, (210, 210, 210), (x + width // 2, y + height - 24))
 
     def draw_game_over(self, can_hover):
         if self.tutorial is not None:
@@ -4661,9 +4729,9 @@ class Game:
         """The results screen: the result, stars that pop in one by one, stats that count up, the MVP tower."""
         if not self.is_finished():
             return
-        self.screen.blit(self.dark_shade, (0, 0))
+        self.canvas.blit(self.dark_shade, (0, 0))
         panel = pygame.Rect(WIDTH // 2 - 330, 70, 660, 600)
-        draw_pixel_panel(self.screen, panel, (30, 20, 50, 240))
+        draw_pixel_panel(self.canvas, panel, (30, 20, 50, 240))
         if self.rival is None:
             if self.victory:
                 title = "VICTORY!"
@@ -4680,7 +4748,7 @@ class Game:
         else:
             title = "IT'S A DRAW"
             colour = WHITE
-        draw_pixel_text(self.screen, title, 80, colour, (WIDTH // 2, panel.y + 55))
+        draw_pixel_text(self.canvas, title, 80, colour, (WIDTH // 2, panel.y + 55))
 
         # Stars pop in one after another
         stars = self.get_stars()
@@ -4696,9 +4764,8 @@ class Game:
             age = self.end_timer - appear_at
             if age < 8:
                 grow = 1 + 0.6 * (8 - age) / 8
-            picture = pygame.transform.scale(picture, (int(picture.get_width() * grow),
-                                                       int(picture.get_height() * grow)))
-            self.screen.blit(picture, picture.get_rect(center=(WIDTH // 2 - 80 + number * 80, panel.y + 140)))
+            picture = resize_picture(picture, (int(picture.get_width() * grow), int(picture.get_height() * grow)))
+            self.canvas.blit(picture, picture.get_rect(center=(WIDTH // 2 - 80 + number * 80, panel.y + 140)))
 
         # The stats count up from 0
         counting = min(1, max(0, (self.end_timer - 60) / 60))
@@ -4713,28 +4780,28 @@ class Game:
         y = panel.y + 205
         for name, value in rows:
             words = make_pixel_text(name, 26, (210, 210, 230))
-            self.screen.blit(words, words.get_rect(midleft=(panel.x + 70, y)))
+            self.canvas.blit(words, words.get_rect(midleft=(panel.x + 70, y)), line_up="left")
             number_picture = make_pixel_text(value, 26, WHITE)
-            self.screen.blit(number_picture, number_picture.get_rect(midright=(panel.x + 330, y)))
+            self.canvas.blit(number_picture, number_picture.get_rect(midright=(panel.x + 330, y)), line_up="right")
             y = y + 38
 
         # MVP tower on the right
         mvp = self.get_mvp()
-        draw_pixel_text(self.screen, "MVP", 30, YELLOW, (panel.x + 500, panel.y + 210))
+        draw_pixel_text(self.canvas, "MVP", 30, YELLOW, (panel.x + 500, panel.y + 210))
         if mvp is not None:
             icon = fit_picture(self.icons[mvp.kind], 110, 120)
-            self.screen.blit(icon, icon.get_rect(center=(panel.x + 500, panel.y + 300)))
-            draw_pixel_text(self.screen, mvp.kind + " Tower", 24, WHITE, (panel.x + 500, panel.y + 380))
-            draw_pixel_text(self.screen, str(mvp.defeated) + " defeated", 22, (210, 210, 230),
+            self.canvas.blit(icon, icon.get_rect(center=(panel.x + 500, panel.y + 300)))
+            draw_pixel_text(self.canvas, mvp.kind + " Tower", 24, WHITE, (panel.x + 500, panel.y + 380))
+            draw_pixel_text(self.canvas, str(mvp.defeated) + " defeated", 22, (210, 210, 230),
                             (panel.x + 500, panel.y + 408))
         else:
-            draw_pixel_text(self.screen, "-", 30, WHITE, (panel.x + 500, panel.y + 300))
+            draw_pixel_text(self.canvas, "-", 30, WHITE, (panel.x + 500, panel.y + 300))
         if self.new_best and (self.end_timer // 20) % 2 == 0:
-            draw_pixel_text(self.screen, "NEW BEST!", 34, (255, 120, 220), (panel.x + 500, panel.y + 460))
+            draw_pixel_text(self.canvas, "NEW BEST!", 34, (255, 120, 220), (panel.x + 500, panel.y + 460))
         # Coins earned for the Store (change 150)
-        draw_pixel_text(self.screen, "+" + str(self.coins_earned) + " coins", 26, YELLOW, (panel.x + 200, panel.y + 460))
-        self.game_over_button.draw(self.screen, can_hover=can_hover)
-        self.history_button.draw(self.screen, can_hover=can_hover)
+        draw_pixel_text(self.canvas, "+" + str(self.coins_earned) + " coins", 26, YELLOW, (panel.x + 200, panel.y + 460))
+        self.game_over_button.draw(self.canvas, can_hover=can_hover)
+        self.history_button.draw(self.canvas, can_hover=can_hover)
 
     def draw_game(self):
         """The game screen: the map, the side being shown (defences, monsters, effects), then everything on top.
@@ -4743,15 +4810,15 @@ class Game:
         board = self.get_shown_board()
         if board is self.player:
             self.draw_hover_range()
-            self.player.draw(self.screen, self.selected)
+            self.player.draw(self.canvas, self.selected)
         else:
-            board.draw(self.screen)
+            board.draw(self.canvas)
         for meteor in self.meteors:
-            meteor.draw(self.screen)
+            meteor.draw(self.canvas)
         for particle in self.ambient:
-            particle.draw(self.screen, self.firefly_glow)
+            particle.draw(self.canvas, self.firefly_glow)
         if self.shake > 0:
-            self.screen.scroll(int(random.uniform(-self.shake, self.shake)),
+            self.canvas.scroll(int(random.uniform(-self.shake, self.shake)),
                                int(random.uniform(-self.shake, self.shake)))
         self.draw_screen_edges()
         if board is self.player:
@@ -4779,17 +4846,17 @@ class Game:
         if self.aiming:
             self.draw_meteor_aim()
         for message in self.messages:
-            message.draw(self.screen)
+            message.draw(self.canvas)
         toast_right = WIDTH - 10
         if self.menu_open:
             toast_right = WIDTH - MENU_WIDTH - 40
         for number in range(len(self.toasts)):
-            self.toasts[number].draw(self.screen, number, toast_right)
+            self.toasts[number].draw(self.canvas, number, toast_right)
         self.draw_help_card()
         if self.paused and not self.is_finished():
-            self.screen.blit(self.dark_shade, (0, 0))
-            draw_pixel_text(self.screen, "PAUSED", 90, WHITE, (WIDTH // 2, HEIGHT // 2 - 30))
-            draw_pixel_text(self.screen, "Press P to carry on", 30, YELLOW, (WIDTH // 2, HEIGHT // 2 + 40))
+            self.canvas.blit(self.dark_shade, (0, 0))
+            draw_pixel_text(self.canvas, "PAUSED", 90, WHITE, (WIDTH // 2, HEIGHT // 2 - 30))
+            draw_pixel_text(self.canvas, "Press P to carry on", 30, YELLOW, (WIDTH // 2, HEIGHT // 2 + 40))
         self.draw_game_over(can_hover)
 
     def get_shown_board(self):
@@ -4808,9 +4875,9 @@ class Game:
         if not self.wave_is_running():
             wave = wave + 1
         income = self.get_wave_income(wave) + self.player.income
-        draw_outlined_text(self.screen, "Income: +" + str(income) + " a wave", 22, YELLOW, (400, 52))
+        draw_outlined_text(self.canvas, "Income: +" + str(income) + " a wave", 22, YELLOW, (400, 52))
         if self.watching_ai:
-            draw_outlined_text(self.screen, "Watching the AI's side - Tab to go back to yours", 34, YELLOW,
+            draw_outlined_text(self.canvas, "Watching the AI's side - Tab to go back to yours", 34, YELLOW,
                                (WIDTH // 2, 230))
         else:
             self.draw_rival_view()
@@ -4818,11 +4885,9 @@ class Game:
     def draw_hud(self, can_hover):
         """The top bar in pixel style: settings, a heart + health bar that slides down, a crystal + a rolling
         counter, the wave, the difficulty, achievements and the controls hint."""
-        bar_background = pygame.Surface((WIDTH, HUD_HEIGHT), pygame.SRCALPHA)
-        bar_background.fill((10, 6, 20, 150))
-        self.screen.blit(bar_background, (0, 0))
-        pygame.draw.line(self.screen, (22, 14, 30), (0, HUD_HEIGHT), (WIDTH, HUD_HEIGHT), 3)
-        self.game_settings_button.draw(self.screen, can_hover=can_hover)
+        fill_see_through(self.canvas, (10, 6, 20, 150), (0, 0, WIDTH, HUD_HEIGHT))
+        draw_line(self.canvas, (22, 14, 30), (0, HUD_HEIGHT), (WIDTH, HUD_HEIGHT), 3)
+        self.game_settings_button.draw(self.canvas, can_hover=can_hover)
 
         # Health: the white part shows health just lost, then slides away
         bar = pygame.Rect(HEALTH_BAR)
@@ -4830,68 +4895,86 @@ class Game:
         heart = self.heart_icon
         if self.player.health <= LOW_HEALTH:
             beat = 1 + 0.2 * max(0, math.sin(pygame.time.get_ticks() / 160))
-            heart = pygame.transform.scale(heart, (int(heart.get_width() * beat), int(heart.get_height() * beat)))
-        self.screen.blit(heart, heart.get_rect(center=(bar.x - 14, bar.centery)))
-        pygame.draw.rect(self.screen, HEALTH_EMPTY, bar)
+            heart = resize_picture(heart, (int(heart.get_width() * beat), int(heart.get_height() * beat)))
+        self.canvas.blit(heart, heart.get_rect(center=(bar.x - 14, bar.centery)))
+        draw_rect(self.canvas, HEALTH_EMPTY, bar)
         shown_width = int(bar.width * self.shown_health / START_HEALTH)
         real_width = int(bar.width * self.player.health / START_HEALTH)
-        pygame.draw.rect(self.screen, WHITE, (bar.x, bar.y, shown_width, bar.height))
-        pygame.draw.rect(self.screen, HEALTH_RED, (bar.x, bar.y, real_width, bar.height))
-        pygame.draw.rect(self.screen, (255, 120, 120), (bar.x, bar.y, real_width, 5))     # shine along the top
-        pygame.draw.rect(self.screen, (22, 14, 30), bar, 3)
-        draw_pixel_text(self.screen, str(self.player.health) + " / " + str(START_HEALTH), 22, WHITE, bar.center)
+        draw_rect(self.canvas, WHITE, (bar.x, bar.y, shown_width, bar.height))
+        draw_rect(self.canvas, HEALTH_RED, (bar.x, bar.y, real_width, bar.height))
+        draw_rect(self.canvas, (255, 120, 120), (bar.x, bar.y, real_width, 5))     # shine along the top
+        draw_rect(self.canvas, (22, 14, 30), bar, 3)
+        draw_pixel_text(self.canvas, str(self.player.health) + " / " + str(START_HEALTH), 22, WHITE, bar.center)
 
         # Crystals: the number rolls up and glows when you gain some
-        self.screen.blit(self.crystal_icon, self.crystal_icon.get_rect(center=(345, 25)))
+        self.canvas.blit(self.crystal_icon, self.crystal_icon.get_rect(center=(345, 25)))
         if self.crystal_glow > 0:
             colour = (255, 255, 180)
         else:
             colour = YELLOW
-        draw_pixel_text(self.screen, str(int(self.shown_crystals)), 36, colour, (410, 25))
+        draw_pixel_text(self.canvas, str(int(self.shown_crystals)), 36, colour, (410, 25))
         if self.bounty_timer > 0:
-            draw_pixel_text(self.screen, "x2", 22, (255, 240, 120), (470, 14))
+            draw_pixel_text(self.canvas, "x2", 22, (255, 240, 120), (470, 14))
 
-        draw_pixel_text(self.screen, self.get_wave_text(), 32, WHITE, (575, 25))
-        draw_pixel_text(self.screen, self.selected_difficulty, 28, (200, 200, 230), (715, 25))
+        draw_pixel_text(self.canvas, self.get_wave_text(), 32, WHITE, (575, 25))
+        draw_pixel_text(self.canvas, self.selected_difficulty, 28, (200, 200, 230), (715, 25))
         # Achievements unlocked
-        trophy = pygame.transform.scale(self.trophy_icon, (24, 24))
-        self.screen.blit(trophy, trophy.get_rect(center=(810, 25)))
+        trophy = resize_picture(self.trophy_icon, (24, 24))
+        self.canvas.blit(trophy, trophy.get_rect(center=(810, 25)))
         count = str(len(self.save_data["achievements"])) + "/" + str(len(ACHIEVEMENTS))
-        draw_pixel_text(self.screen, count, 22, YELLOW, (850, 25))
+        draw_pixel_text(self.canvas, count, 22, YELLOW, (850, 25))
         if TEST_BUTTONS:
-            draw_pixel_text(self.screen, "DEV: C +500  N next wave  H health", 18, (255, 140, 140), (1000, 25))
+            draw_pixel_text(self.canvas, "DEV: C +500  N next wave  H health", 18, (255, 140, 140), (1000, 25))
         else:
-            draw_pixel_text(self.screen, "H Help   P Pause   Esc Menu", 20, (210, 210, 210), (1120, 25))
+            draw_pixel_text(self.canvas, "H Help   P Pause   Esc Menu", 20, (210, 210, 210), (1120, 25))
 
     def draw_build_menu(self):
+        """The side menu of defences. Change 192: it is drawn on its own layer, which is only drawn again when
+        something on it changes (which cards can be afforded, the card the mouse is on, or the loadout) - most frames
+        the finished layer is just put on the screen, which is much quicker on a 1920 x 1080 screen."""
         mouse = get_mouse_position()
-
         panel = self.get_menu_rect()
-        panel_surface = pygame.Surface((panel.width, panel.height), pygame.SRCALPHA)
-        panel_surface.fill((30, 30, 30, 225))
-        self.screen.blit(panel_surface, (panel.x, panel.y))
-        draw_text(self.screen, "Defences", 34, WHITE, (panel.centerx, panel.y + 22))
-
         hovered = None
+        affordable_cards = []
         menu_order = self.get_menu_order()
         for number in range(len(menu_order)):
             name = menu_order[number]
-            card = self.get_card_rect(number)
-            affordable = self.crystals >= TOWER_TYPES[name]["cost"]
-            if card.collidepoint(mouse) and self.dragging is None:
+            affordable_cards.append(self.crystals >= TOWER_TYPES[name]["cost"])
+            if self.get_card_rect(number).collidepoint(mouse) and self.dragging is None:
                 hovered = name
+        what_it_shows = (list(menu_order), affordable_cards, hovered)
+        if self.build_menu_layer is None or what_it_shows != self.build_menu_shows:
+            self.build_menu_layer = make_layer(self.canvas, (panel.width, panel.height))
+            self.draw_build_menu_cards(self.build_menu_layer, panel, hovered)
+            self.build_menu_shows = what_it_shows
+        self.canvas.blit(self.build_menu_layer, panel.topleft)
+
+        if hovered is not None:
+            self.draw_info_box(hovered)
+
+    def draw_build_menu_cards(self, layer, panel, hovered):
+        """Draws the side menu (its background and a card for each defence) on its layer. The layer's top left corner
+        is the menu's top left corner (panel), so everything is moved by -panel.x, -panel.y."""
+        layer.fill((30, 30, 30, 225))
+        draw_text(layer, "Defences", 34, WHITE, (panel.width // 2, 22))
+        menu_order = self.get_menu_order()
+        for number in range(len(menu_order)):
+            name = menu_order[number]
+            card = self.get_card_rect(number).move(-panel.x, -panel.y)
+            affordable = self.crystals >= TOWER_TYPES[name]["cost"]
+            if name == hovered:
                 card_colour = (90, 90, 90)
             else:
                 card_colour = (60, 60, 60)
-            pygame.draw.rect(self.screen, card_colour, card, border_radius=8)
+            draw_rect(layer, card_colour, card, border_radius=8)
             if affordable:
-                pygame.draw.rect(self.screen, YELLOW, card, 2, border_radius=8)
+                draw_rect(layer, YELLOW, card, 2, border_radius=8)
             else:
-                pygame.draw.rect(self.screen, (110, 110, 110), card, 2, border_radius=8)
+                draw_rect(layer, (110, 110, 110), card, 2, border_radius=8)
             # lighter panel behind the picture, so dark ones (spikes, barrier) are easy to see
-            pygame.draw.rect(self.screen, (135, 140, 145), (card.x + 6, card.y + 7, card.width - 12, 82), border_radius=6)
+            draw_rect(layer, (135, 140, 145), (card.x + 6, card.y + 7, card.width - 12, 82), border_radius=6)
             icon = self.card_icons[name]
-            self.screen.blit(icon, icon.get_rect(center=(card.centerx, card.y + 48)))
+            layer.blit(icon, icon.get_rect(center=(card.centerx, card.y + 48)))
             # Change 141: the number key that picks this card (1 for the first card, 2 for the next...)
             # Change 164: bigger and easier to read, and red when you can't afford it (yellow when you can)
             badge = pygame.Rect(card.right - 27, card.y + 3, 24, 24)
@@ -4899,31 +4982,28 @@ class Game:
                 badge_colour = YELLOW
             else:
                 badge_colour = (255, 70, 70)
-            pygame.draw.rect(self.screen, (15, 15, 15), badge, border_radius=5)
-            pygame.draw.rect(self.screen, badge_colour, badge, 2, border_radius=5)
-            draw_pixel_text(self.screen, str(number + 1), 24, badge_colour, (badge.centerx, badge.centery + 1))
-            draw_text(self.screen, name, 24, WHITE, (card.centerx, card.y + 102))
+            draw_rect(layer, (15, 15, 15), badge, border_radius=5)
+            draw_rect(layer, badge_colour, badge, 2, border_radius=5)
+            draw_pixel_text(layer, str(number + 1), 24, badge_colour, (badge.centerx, badge.centery + 1))
+            draw_text(layer, name, 24, WHITE, (card.centerx, card.y + 102))
             if affordable:
-                draw_text(self.screen, str(TOWER_TYPES[name]["cost"]), 26, YELLOW, (card.centerx, card.y + 126))
+                draw_text(layer, str(TOWER_TYPES[name]["cost"]), 26, YELLOW, (card.centerx, card.y + 126))
             else:
-                draw_text(self.screen, str(TOWER_TYPES[name]["cost"]), 26, RED, (card.centerx, card.y + 126))
-
-        if hovered is not None:
-            self.draw_info_box(hovered)
+                draw_text(layer, str(TOWER_TYPES[name]["cost"]), 26, RED, (card.centerx, card.y + 126))
 
     def draw_info_box(self, name):
         """Little info panel next to the menu: cost, range, what it targets and what it does."""
         stats = TOWER_TYPES[name]
         box = pygame.Rect(WIDTH - MENU_WIDTH - 310, HUD_HEIGHT + 110, 290, 200)
-        pygame.draw.rect(self.screen, (25, 25, 25), box, border_radius=10)
-        pygame.draw.rect(self.screen, WHITE, box, 2, border_radius=10)
+        draw_rect(self.canvas, (25, 25, 25), box, border_radius=10)
+        draw_rect(self.canvas, WHITE, box, 2, border_radius=10)
         if name == "Spikes" or name == "Barrier":
             title = name
         elif name == "Mine":
             title = "Crystal Mine"
         else:
             title = name + " Tower"
-        draw_text(self.screen, title, 34, WHITE, (box.centerx, box.y + 22))
+        draw_text(self.canvas, title, 34, WHITE, (box.centerx, box.y + 22))
         lines = [f"Cost: {stats['cost']} crystals"]
         if name == "Mine":
             lines.append(f"+{MINE_INCOME} crystals after every wave")
@@ -4935,10 +5015,10 @@ class Game:
             lines.append(line)
         y = box.y + 50
         for line in lines:
-            self.screen.blit(make_pixel_text(line, 24, WHITE), (box.x + 14, y))     # (pixel writing - change 163)
+            self.canvas.blit(make_pixel_text(line, 24, WHITE), (box.x + 14, y), line_up="left")     # (pixel writing)
             y = y + 24
         if self.crystals < stats["cost"]:
-            self.screen.blit(make_pixel_text("Not enough crystals!", 24, RED), (box.x + 14, y + 4))
+            self.canvas.blit(make_pixel_text("Not enough crystals!", 24, RED), (box.x + 14, y + 4), line_up="left")
 
     def draw_dragged(self):
         """The defence following the mouse: grey = can place, red = can't."""
@@ -4956,10 +5036,10 @@ class Game:
                 if count > 0:
                     message = f"On top of {count} spikes = more damage"
             if allowed:
-                pygame.draw.circle(self.screen, RANGE_GREY, (x, y), PATH_RADIUS + 6, 3)
+                draw_circle(self.canvas, RANGE_GREY, (x, y), PATH_RADIUS + 6, 3)
             else:
-                pygame.draw.circle(self.screen, RED, (x, y), PATH_RADIUS + 6, 3)
-            draw_text(self.screen, message, 24, WHITE, (x, y + 40))
+                draw_circle(self.canvas, RED, (x, y), PATH_RADIUS + 6, 3)
+            draw_text(self.canvas, message, 24, WHITE, (x, y + 40))
         else:
             if name == "Support":
                 circle_colour = YELLOW
@@ -4967,20 +5047,20 @@ class Game:
                 circle_colour = RANGE_GREY
             if not allowed:
                 circle_colour = RED
-            draw_range_circle(self.screen, x, y, int(stats["range"] * METRE), circle_colour)
+            draw_range_circle(self.canvas, x, y, int(stats["range"] * METRE), circle_colour)
             if not allowed:
-                pygame.draw.circle(self.screen, RED, (x, y), BASE_RADIUS, 3)
+                draw_circle(self.canvas, RED, (x, y), BASE_RADIUS, 3)
 
         if name == "Barrier":
             # it turns by itself to go across the path under the mouse (change 157)
-            picture = self.tower_pictures["Barrier"]["pictures"][self.get_barrier_direction(x, y)].copy()
+            picture = copy_picture(self.tower_pictures["Barrier"]["pictures"][self.get_barrier_direction(x, y)])
         else:
-            picture = self.icons[name].copy()
+            picture = copy_picture(self.icons[name])
         picture.set_alpha(190)          # slightly see-through until it's placed
         if stats["placed_on"] == "path":
-            self.screen.blit(picture, picture.get_rect(center=(x, y)))
+            self.canvas.blit(picture, picture.get_rect(center=(x, y)))
         else:
-            self.screen.blit(picture, picture.get_rect(midbottom=(x, y + 24)))
+            self.canvas.blit(picture, picture.get_rect(midbottom=(x, y + 24)))
 
     def get_wave_text(self):
         """e.g. "Wave 4/50" for the top of the screen ("Wave 0/50" before the first wave)."""
@@ -4994,49 +5074,47 @@ class Game:
                 self.wave_button.text = "Start Wave"
             else:
                 self.wave_button.text = "Next Wave"
-            self.wave_button.draw(self.screen, can_hover=can_hover)
+            self.wave_button.draw(self.canvas, can_hover=can_hover)
             if self.next_wave_timer is not None:
                 seconds = math.ceil(self.next_wave_timer / FPS)
                 above = (self.wave_button.rect.centerx, self.wave_button.rect.y - 32)
-                draw_pixel_text(self.screen, "Next wave in " + str(seconds), 20, WHITE, (above[0], above[1] - 12))
-                draw_pixel_text(self.screen, "Call early +" + str(seconds * EARLY_BONUS_PER_SECOND), 20, YELLOW,
+                draw_pixel_text(self.canvas, "Next wave in " + str(seconds), 20, WHITE, (above[0], above[1] - 12))
+                draw_pixel_text(self.canvas, "Call early +" + str(seconds * EARLY_BONUS_PER_SECOND), 20, YELLOW,
                                 (above[0], above[1] + 10))
                 # A bar that empties as the countdown runs out
                 left = self.next_wave_timer / WAVE_COUNTDOWN
                 rect = self.wave_button.rect
-                pygame.draw.rect(self.screen, (22, 14, 30), (rect.x, rect.bottom + 2, rect.width, 6))
-                pygame.draw.rect(self.screen, YELLOW, (rect.x, rect.bottom + 2, int(rect.width * left), 6))
+                draw_rect(self.canvas, (22, 14, 30), (rect.x, rect.bottom + 2, rect.width, 6))
+                draw_rect(self.canvas, YELLOW, (rect.x, rect.bottom + 2, int(rect.width * left), 6))
         if self.waves.banner_timer > 0:
             # A dark ribbon slides open across the screen, with the wave number on it
             opened = min(1, self.banner_frame / 12)
             if self.waves.banner_timer < 20:
                 opened = self.waves.banner_timer / 20
             height = int(110 * opened)
-            ribbon = pygame.Surface((WIDTH, max(height, 1)), pygame.SRCALPHA)
-            ribbon.fill((10, 5, 20, 190))
-            self.screen.blit(ribbon, (0, 150 - height // 2))
-            pygame.draw.line(self.screen, SHOCKWAVE_COLOUR, (0, 150 - height // 2), (WIDTH, 150 - height // 2), 3)
-            pygame.draw.line(self.screen, SHOCKWAVE_COLOUR, (0, 150 + height // 2), (WIDTH, 150 + height // 2), 3)
+            fill_see_through(self.canvas, (10, 5, 20, 190), (0, 150 - height // 2, WIDTH, max(height, 1)))
+            draw_line(self.canvas, SHOCKWAVE_COLOUR, (0, 150 - height // 2), (WIDTH, 150 - height // 2), 3)
+            draw_line(self.canvas, SHOCKWAVE_COLOUR, (0, 150 + height // 2), (WIDTH, 150 + height // 2), 3)
             if opened > 0.8:
-                draw_pixel_text(self.screen, "WAVE " + str(self.waves.wave_number), 72, WHITE, (WIDTH // 2, 135))
+                draw_pixel_text(self.canvas, "WAVE " + str(self.waves.wave_number), 72, WHITE, (WIDTH // 2, 135))
                 special = self.waves.get_special()
                 if special != "":
-                    draw_pixel_text(self.screen, special + "!", 32, YELLOW, (WIDTH // 2, 182))
+                    draw_pixel_text(self.canvas, special + "!", 32, YELLOW, (WIDTH // 2, 182))
         if self.income_message_timer > 0:
-            draw_pixel_text(self.screen, self.income_message, 36, YELLOW, (WIDTH // 2, 150))
+            draw_pixel_text(self.canvas, self.income_message, 36, YELLOW, (WIDTH // 2, 150))
 
     def draw_speed_button(self, can_hover):
         """The fast forward button, with the speed it's on above it (e.g. "x2")."""
-        self.speed_button.draw(self.screen, can_hover=can_hover)
+        self.speed_button.draw(self.canvas, can_hover=can_hover)
         speed_text = "x" + str(GAME_SPEEDS[self.speed_number])
         text_x = self.speed_button.rect.centerx         # just above the speed button
         text_y = self.speed_button.rect.top - 14
-        draw_outlined_text(self.screen, speed_text, 30, WHITE, (text_x, text_y))
+        draw_outlined_text(self.canvas, speed_text, 30, WHITE, (text_x, text_y))
 
     def draw_test_buttons(self, can_hover):
         """Testing only (dev_mode.py): the row of spawn-a-monster buttons."""
         for name in self.spawn_buttons:
-            self.spawn_buttons[name].draw(self.screen, can_hover=can_hover)
+            self.spawn_buttons[name].draw(self.canvas, can_hover=can_hover)
 
     # ----- Saving and achievements -----
     def load_save(self):
@@ -5149,28 +5227,24 @@ class Game:
     def draw_history(self):
         """The last 10 games (change 175): result, map, difficulty, how far, time, crystals spent and earned,
         monsters defeated and stars. The newest is at the top."""
-        self.screen.blit(self.menu_background, (0, 0))
-        shade = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
-        shade.fill((0, 0, 0, 140))
-        self.screen.blit(shade, (0, 0))
-        draw_pixel_text(self.screen, "GAME HISTORY", 56, YELLOW, (WIDTH // 2, 50))
+        self.canvas.blit(self.menu_background, (0, 0))
+        fill_see_through(self.canvas, (0, 0, 0, 140))
+        draw_pixel_text(self.canvas, "GAME HISTORY", 56, YELLOW, (WIDTH // 2, 50))
         names = ["Night Meadow", "Dusty Dunes", "Frozen Falls"]
         columns = [("Result", 90), ("Map", 215), ("Level", 345), ("Wave", 440), ("Time", 530), ("Spent", 630),
                    ("Earned", 740), ("Defeated", 850), ("Stars", 960)]
         panel = pygame.Rect(60, 95, 1160, 480)
-        draw_pixel_panel(self.screen, panel, (20, 14, 34, 235))
+        draw_pixel_panel(self.canvas, panel, (20, 14, 34, 235))
         for title, x in columns:
-            draw_pixel_text(self.screen, title, 20, (200, 200, 230), (x + 60, 122))
+            draw_pixel_text(self.canvas, title, 20, (200, 200, 230), (x + 60, 122))
         history = self.save_data["history"]
         if len(history) == 0:
-            draw_pixel_text(self.screen, "No games yet - go and play one!", 28, WHITE, (WIDTH // 2, 330))
+            draw_pixel_text(self.canvas, "No games yet - go and play one!", 28, WHITE, (WIDTH // 2, 330))
         for number in range(len(history)):
             entry = history[number]
             y = 160 + number * 40
             if number % 2 == 0:
-                row = pygame.Surface((panel.width - 20, 36), pygame.SRCALPHA)
-                row.fill((255, 255, 255, 18))
-                self.screen.blit(row, (panel.x + 10, y - 18))
+                fill_see_through(self.canvas, (255, 255, 255, 18), (panel.x + 10, y - 18, panel.width - 20, 36))
             if entry["result"] == "Won":
                 colour = (120, 255, 130)
             else:
@@ -5185,8 +5259,8 @@ class Game:
                     text_colour = colour
                 else:
                     text_colour = WHITE
-                draw_pixel_text(self.screen, values[column], 20, text_colour, (columns[column][1] + 60, y))
-        self.back_button.draw(self.screen, can_hover=not self.show_quit_popup)
+                draw_pixel_text(self.canvas, values[column], 20, text_colour, (columns[column][1] + 60, y))
+        self.back_button.draw(self.canvas, can_hover=not self.show_quit_popup)
 
     def award_coins(self):
         """At the end of a game: COINS_PER_WAVE for every wave got through, plus COINS_WIN_BONUS for winning.
@@ -5664,10 +5738,10 @@ class Game:
         if tower is not None and tower.get_range() > 0:     # (a Crystal Mine has no range to show)
             if tower is not self.selected:
                 radius = int(tower.get_range())
-                circle = pygame.Surface((radius * 2, radius * 2), pygame.SRCALPHA)
-                pygame.draw.circle(circle, (255, 255, 255, 35), (radius, radius), radius)
-                pygame.draw.circle(circle, (255, 255, 255, 120), (radius, radius), radius, 2)
-                self.screen.blit(circle, (tower.x - radius, tower.y - radius))
+                circle = make_layer(self.canvas, (radius * 2, radius * 2))     # (sharp - change 192)
+                draw_circle(circle, (255, 255, 255, 35), (radius, radius), radius)
+                draw_circle(circle, (255, 255, 255, 120), (radius, radius), radius, 2)
+                self.canvas.blit(circle, (tower.x - radius, tower.y - radius))
 
     def draw_screen_edges(self):
         """Red edges for a moment when you lose health, blue edges for Frost Nova.
@@ -5676,16 +5750,16 @@ class Game:
         strength = self.red_flash / 30
         if strength > 0:
             self.red_vignette.set_alpha(int(255 * min(strength, 1)))
-            self.screen.blit(self.red_vignette, (0, 0))
+            self.canvas.blit(self.red_vignette, (0, 0))
         if self.blue_flash > 0:
             self.blue_vignette.set_alpha(int(255 * self.blue_flash / 40))
-            self.screen.blit(self.blue_vignette, (0, 0))
+            self.canvas.blit(self.blue_vignette, (0, 0))
 
     def draw_target_mode(self):
         """Under the chosen tower: what it aims at, and that T changes it."""
         tower = self.selected
         if tower in self.player.towers and tower.stats["damage"] > 0:
-            draw_pixel_text(self.screen, "Aims at: " + tower.target_mode + "  (T)", 18, WHITE, (tower.x, tower.y + 48))
+            draw_pixel_text(self.canvas, "Aims at: " + tower.target_mode + "  (T)", 18, WHITE, (tower.x, tower.y + 48))
 
     def draw_boss_bar(self, board):
         """While a Boss is on the map: a big health bar across the top, with a skull."""
@@ -5695,27 +5769,27 @@ class Game:
                 boss = monster
         if boss is None:
             if self.boss_warning > 0 and (self.boss_warning // 15) % 2 == 0:
-                draw_pixel_text(self.screen, "A BOSS APPROACHES!", 56, HEALTH_RED, (WIDTH // 2, 250))
+                draw_pixel_text(self.canvas, "A BOSS APPROACHES!", 56, HEALTH_RED, (WIDTH // 2, 250))
             if self.boss_defeated_timer > 0:
-                draw_pixel_text(self.screen, "BOSS DEFEATED!", 64, YELLOW, (WIDTH // 2, 250))
+                draw_pixel_text(self.canvas, "BOSS DEFEATED!", 64, YELLOW, (WIDTH // 2, 250))
             return
         if self.boss_warning > 0 and (self.boss_warning // 15) % 2 == 0:
-            draw_pixel_text(self.screen, "A BOSS APPROACHES!", 56, HEALTH_RED, (WIDTH // 2, 250))
+            draw_pixel_text(self.canvas, "A BOSS APPROACHES!", 56, HEALTH_RED, (WIDTH // 2, 250))
         bar = pygame.Rect(WIDTH // 2 - 230, HUD_HEIGHT + 14, 460, 22)
-        draw_pixel_panel(self.screen, bar.inflate(12, 12), (40, 10, 50, 220))
-        pygame.draw.rect(self.screen, (60, 20, 70), bar)
+        draw_pixel_panel(self.canvas, bar.inflate(12, 12), (40, 10, 50, 220))
+        draw_rect(self.canvas, (60, 20, 70), bar)
         filled = int(bar.width * max(boss.health, 0) / boss.max_health)
-        pygame.draw.rect(self.screen, SHOCKWAVE_COLOUR, (bar.x, bar.y, filled, bar.height))
-        pygame.draw.rect(self.screen, (230, 190, 255), (bar.x, bar.y, filled, 5))
-        self.screen.blit(self.skull_icon, self.skull_icon.get_rect(center=(bar.x - 26, bar.centery)))
-        draw_pixel_text(self.screen, "BOSS", 22, WHITE, bar.center)
+        draw_rect(self.canvas, SHOCKWAVE_COLOUR, (bar.x, bar.y, filled, bar.height))
+        draw_rect(self.canvas, (230, 190, 255), (bar.x, bar.y, filled, 5))
+        self.canvas.blit(self.skull_icon, self.skull_icon.get_rect(center=(bar.x - 26, bar.centery)))
+        draw_pixel_text(self.canvas, "BOSS", 22, WHITE, bar.center)
 
     def draw_abilities(self):
         mouse = get_mouse_position()
         for number in range(len(self.abilities)):
             ability = self.abilities[number]
             selected = number == 0 and self.aiming
-            ability.draw(self.screen, ability.rect.collidepoint(mouse), selected)
+            ability.draw(self.canvas, ability.rect.collidepoint(mouse), selected)
             if ability.rect.collidepoint(mouse):
                 self.draw_ability_tooltip(ability)
 
@@ -5726,23 +5800,23 @@ class Game:
         lines.append("Recharge: " + str(ability.cooldown // FPS) + "s   Uses left: " + str(ability.uses_left))
         width = 330
         box = pygame.Rect(ability.rect.x, ability.rect.y - 22 - len(lines) * 24, width, len(lines) * 24 + 12)
-        draw_pixel_panel(self.screen, box, (25, 18, 40, 240))
+        draw_pixel_panel(self.canvas, box, (25, 18, 40, 240))
         y = box.y + 20
         for number in range(len(lines)):
             if number == 0:
                 colour = YELLOW
             else:
                 colour = WHITE
-            draw_pixel_text(self.screen, lines[number], 18, colour, (box.centerx, y))
+            draw_pixel_text(self.canvas, lines[number], 18, colour, (box.centerx, y))
             y = y + 24
 
     def draw_meteor_aim(self):
         """While aiming the meteor: a red target circle follows the mouse."""
         mouse = get_mouse_position()
-        draw_range_circle(self.screen, mouse[0], mouse[1], METEOR_RADIUS, (255, 70, 40))
-        pygame.draw.line(self.screen, (255, 70, 40), (mouse[0] - 12, mouse[1]), (mouse[0] + 12, mouse[1]), 2)
-        pygame.draw.line(self.screen, (255, 70, 40), (mouse[0], mouse[1] - 12), (mouse[0], mouse[1] + 12), 2)
-        draw_pixel_text(self.screen, "Click to drop the meteor - right click cancels", 20, WHITE,
+        draw_range_circle(self.canvas, mouse[0], mouse[1], METEOR_RADIUS, (255, 70, 40))
+        draw_line(self.canvas, (255, 70, 40), (mouse[0] - 12, mouse[1]), (mouse[0] + 12, mouse[1]), 2)
+        draw_line(self.canvas, (255, 70, 40), (mouse[0], mouse[1] - 12), (mouse[0], mouse[1] + 12), 2)
+        draw_pixel_text(self.canvas, "Click to drop the meteor - right click cancels", 20, WHITE,
                         (mouse[0], mouse[1] + METEOR_RADIUS + 16))
 
     def get_preview_rect(self):
@@ -5793,11 +5867,11 @@ class Game:
         rect = self.get_preview_rect()
         if rect is None or self.is_finished():
             return
-        layer = pygame.Surface((rect.width, rect.height + 30), pygame.SRCALPHA)
+        layer = make_layer(self.canvas, (rect.width, rect.height + 30))     # (sharp - change 192)
         box = pygame.Rect(0, 30, rect.width, rect.height)
         self.draw_preview_contents(layer, box)
         layer.set_alpha(self.preview_alpha)
-        self.screen.blit(layer, (rect.x, rect.y - 30))
+        self.canvas.blit(layer, (rect.x, rect.y - 30))
 
     def draw_preview_contents(self, layer, box):
         """The writing and pictures of the next-wave panel, drawn onto its layer."""
@@ -5870,7 +5944,7 @@ class Game:
         else:
             text = "x" + str(self.combo) + " COMBO"
             colour = YELLOW
-        draw_pixel_text(self.screen, text, size, colour, (WIDTH // 2 - 90, HEIGHT - 120))
+        draw_pixel_text(self.canvas, text, size, colour, (WIDTH // 2 - 90, HEIGHT - 120))
 
     def draw_help_card(self):
         """The controls, shown at the start of a game (and when H is pressed)."""
@@ -5880,7 +5954,7 @@ class Game:
         alpha = 255
         if self.help_timer < 30:
             alpha = int(255 * self.help_timer / 30)
-        panel = pygame.Surface((rect.width, rect.height), pygame.SRCALPHA)
+        panel = make_layer(self.canvas, (rect.width, rect.height))     # (sharp - change 192)
         draw_pixel_panel(panel, pygame.Rect(0, 0, rect.width, rect.height), (18, 12, 30, 250))
         draw_pixel_text(panel, "CONTROLS", 36, YELLOW, (rect.width // 2, 28))
         lines = [("1 - 8", "Pick a defence, click to build"), ("Right click", "Cancel"),
@@ -5891,10 +5965,10 @@ class Game:
         for keys, meaning in lines:
             draw_pixel_text(panel, keys, 20, YELLOW, (110, y))
             words = make_pixel_text(meaning, 20, WHITE)
-            panel.blit(words, words.get_rect(midleft=(200, y)))
+            panel.blit(words, words.get_rect(midleft=(200, y)), line_up="left")
             y = y + 25
         panel.set_alpha(alpha)
-        self.screen.blit(panel, rect)
+        self.canvas.blit(panel, rect)
 
     def get_stars(self):
         """0-3 stars: winning gets 1-3 depending on the health left; losing gets 0-2 depending on how far
@@ -5929,26 +6003,26 @@ class Game:
         defence (with its cost, range, damage and what it hits)."""
         if self.almanac_frames is None:
             self.make_almanac_frames()
-        self.screen.blit(self.menu_background, (0, 0))
-        self.screen.blit(self.dark_shade, (0, 0))
-        draw_pixel_text(self.screen, "MONSTER ALMANAC", 52, YELLOW, (WIDTH // 2, 34))
+        self.canvas.blit(self.menu_background, (0, 0))
+        self.canvas.blit(self.dark_shade, (0, 0))
+        draw_pixel_text(self.canvas, "MONSTER ALMANAC", 52, YELLOW, (WIDTH // 2, 34))
 
         x = 22
         for name in MONSTER_TYPES:
             details = MONSTER_TYPES[name]
             card = pygame.Rect(x, 64, 196, 282)
-            draw_pixel_panel(self.screen, card, (40, 28, 60, 230))
+            draw_pixel_panel(self.canvas, card, (40, 28, 60, 230))
             frames = self.almanac_frames[name]
             frame = frames[(self.almanac_timer // 4) % len(frames)]
-            self.screen.blit(frame, frame.get_rect(midbottom=(card.centerx, card.y + 140 - details["fly_height"] // 2)))
-            draw_pixel_text(self.screen, name, 28, WHITE, (card.centerx, card.y + 160))
+            self.canvas.blit(frame, frame.get_rect(midbottom=(card.centerx, card.y + 140 - details["fly_height"] // 2)))
+            draw_pixel_text(self.canvas, name, 28, WHITE, (card.centerx, card.y + 160))
             # Health and speed as bars (compared with the strongest / fastest monster)
             self.draw_stat_bar(card.x + 14, card.y + 184, "HP", details["health"], 2000, HEALTH_RED)
             self.draw_stat_bar(card.x + 14, card.y + 204, "SPD", details["speed"], 4, (120, 210, 255))
             y = card.y + 228
             for line in wrap_text(MONSTER_NOTES[name], 26):
                 text = make_pixel_text(line, 18, (220, 220, 230))     # (pixel writing - change 163)
-                self.screen.blit(text, text.get_rect(center=(card.centerx, y)))
+                self.canvas.blit(text, text.get_rect(center=(card.centerx, y)))
                 y = y + 15
             x = x + 206
 
@@ -5956,10 +6030,10 @@ class Game:
         for name in MENU_ORDER:
             stats = TOWER_TYPES[name]
             card = pygame.Rect(x, 356, 145, 228)
-            draw_pixel_panel(self.screen, card, (28, 40, 60, 230))
+            draw_pixel_panel(self.canvas, card, (28, 40, 60, 230))
             icon = fit_picture(self.icons[name], 90, 90)
-            self.screen.blit(icon, icon.get_rect(center=(card.centerx, card.y + 55)))
-            draw_pixel_text(self.screen, name, 24, WHITE, (card.centerx, card.y + 112))
+            self.canvas.blit(icon, icon.get_rect(center=(card.centerx, card.y + 55)))
+            draw_pixel_text(self.canvas, name, 24, WHITE, (card.centerx, card.y + 112))
             lines = ["Cost " + str(stats["cost"])]
             if stats["range"] > 0:
                 lines.append("Range " + str(stats["range"]) + " m")
@@ -5969,17 +6043,17 @@ class Game:
             y = card.y + 138
             for line in lines:
                 text = make_pixel_text(line, 20, (220, 220, 230))
-                self.screen.blit(text, text.get_rect(center=(card.centerx, y)))
+                self.canvas.blit(text, text.get_rect(center=(card.centerx, y)))
                 y = y + 20
             x = x + 155
-        self.back_button.draw(self.screen, can_hover=not self.show_quit_popup)
+        self.back_button.draw(self.canvas, can_hover=not self.show_quit_popup)
 
     def draw_stat_bar(self, x, y, label, value, most, colour):
         """A small labelled bar showing value out of most (used in the Almanac)."""
-        draw_pixel_text(self.screen, label, 16, (200, 200, 220), (x + 16, y + 6))
-        pygame.draw.rect(self.screen, (22, 14, 30), (x + 36, y, 130, 12))
+        draw_pixel_text(self.canvas, label, 16, (200, 200, 220), (x + 16, y + 6))
+        draw_rect(self.canvas, (22, 14, 30), (x + 36, y, 130, 12))
         width = int(126 * min(value / most, 1))
-        pygame.draw.rect(self.screen, colour, (x + 38, y + 2, width, 8))
+        draw_rect(self.canvas, colour, (x + 38, y + 2, width, 8))
 
     def quit(self):
         pygame.quit()

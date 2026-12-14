@@ -25,7 +25,7 @@ class DevGame(Game):
         """main.py's game screen, plus the frames per second in the corner."""
         Game.draw_game(self)
         fps = int(self.clock.get_fps())
-        draw_outlined_text(self.screen, "FPS " + str(fps), 22, (255, 140, 140), (40, 60))
+        draw_outlined_text(self.canvas, "FPS " + str(fps), 22, (255, 140, 140), (40, 60))
 
 
 if __name__ == "__main__":
