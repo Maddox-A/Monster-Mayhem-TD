@@ -141,6 +141,9 @@ POND_SPOTS = {
     # Frozen Falls: only spots where the WHOLE bubble + ripple fits on the river (not snow, rocks or bridges)
     2: [(1044, 616), (1000, 650), (948, 599), (872, 532), (636, 422), (576, 395),
         (472, 375), (412, 358), (348, 328), (260, 298), (192, 298)],
+    # The tutorial map (change 188): along its acid river, away from the bridges (made by tools/make_tutorial_map.py)
+    3: [(1008, 314), (942, 318), (788, 338), (726, 361), (546, 488), (493, 527),
+        (434, 556), (373, 581), (311, 604), (248, 624), (185, 642), (121, 658)],
 }
 
 # Flowing water: ripples slide along the water so it looks like it's moving
@@ -150,6 +153,7 @@ FLOWING_WATER = {
     1: [("Map 2 pond.png", -0.35, 0.1, "across")],         # Dusty Dunes: the oasis drifts slowly the other way
     2: [("Map 3 river.png", 0.7, 0.35, "down-right"),     # Frozen Falls: the river flows down to the bottom-right (flipped, change 186)
         ("Map 3 waterfall.png", 0, 1.5, "down")],         # and the waterfall falls straight down, faster
+    3: [("Map 4 river.png", -0.7, 0.35, "down-left")],     # The tutorial map: an acid river flowing to the bottom-left
 }
 # Monster paths: the waypoints (screen x, y) each monster walks between, in order, for each map.
 # The first point is the entrance portal and the last point is the exit portal.
@@ -222,6 +226,29 @@ MAP_PATHS = {
         (333, 435), (308, 436), (283, 436), (258, 436), (233, 436), (208, 436),
         (183, 436), (158, 435), (133, 435), (108, 434), (83, 432), (59, 426),
         (36, 418),
+    ],
+    # The tutorial map (change 188), from Maddox's picture flipped left-to-right: top portal -> bridge over the acid
+    # -> all the way round the right circle -> left over the second bridge -> all the way round the left circle
+    # -> down to the exit portal on the left. Made by tools/make_tutorial_map.py (points every 25 pixels).
+    3: [
+        (705, 212), (727, 224), (749, 236), (771, 247), (794, 258), (815, 271),
+        (835, 286), (852, 305), (861, 328), (862, 353), (861, 378), (860, 403),
+        (859, 428), (857, 452), (853, 477), (849, 502), (835, 521), (821, 542),
+        (814, 566), (817, 591), (827, 613), (843, 632), (864, 646), (887, 656),
+        (911, 662), (936, 664), (961, 662), (985, 656), (1008, 646), (1028, 632),
+        (1045, 613), (1055, 591), (1058, 566), (1051, 542), (1038, 521), (1019, 505),
+        (997, 492), (974, 484), (949, 481), (924, 480), (899, 484), (876, 492),
+        (854, 504), (833, 497), (812, 484), (789, 474), (765, 467), (741, 462),
+        (716, 456), (692, 451), (667, 446), (643, 440), (619, 434), (595, 426),
+        (571, 418), (548, 409), (525, 400), (502, 391), (478, 381), (455, 372),
+        (432, 363), (408, 355), (384, 350), (359, 347), (334, 346), (309, 348),
+        (284, 347), (260, 342), (236, 333), (215, 320), (197, 303), (184, 281),
+        (180, 257), (185, 233), (198, 211), (217, 195), (238, 182), (262, 174),
+        (286, 169), (311, 168), (336, 171), (360, 177), (383, 187), (404, 201),
+        (420, 220), (430, 243), (431, 267), (423, 291), (408, 311), (388, 326),
+        (366, 337), (342, 344), (321, 357), (301, 372), (281, 386), (260, 401),
+        (240, 415), (219, 429), (198, 442), (176, 455), (155, 468), (133, 481),
+        (112, 493), (90, 506), (69, 520), (49, 534), (26, 548),
     ],
 }
 PATH_SMOOTHING = 3             # how many times the corners of each path are rounded off (0 = sharp corners)
@@ -390,6 +417,7 @@ PORTALS = {
     0: [(24, 536, 48, 66, "out"), (129, 689, 84, 29, "in")],        # Night Meadow: left -> bottom
     1: [(25, 243, 45, 76, "out"), (593, 688, 88, 31, "in")],        # Dusty Dunes: left -> bottom
     2: [(278, 148, 59, 62, "out"), (36, 397, 67, 74, "in")],      # Frozen Falls: top -> right
+    3: [(705, 212, 60, 60, "out"), (26, 548, 48, 66, "in")],        # The tutorial map: top -> bottom left
 }
 PORTAL_SPARKS = 12              # sparks swirling round each portal
 PORTAL_GLOW_COLOUR = (90, 255, 90)
@@ -638,6 +666,8 @@ GROUND_COLOURS = {
         ((96, 108, 132), GROUND_TOLERANCE), ((72, 84, 108), GROUND_TOLERANCE),       #   (snow in the shade)
         ((108, 120, 156), GROUND_TOLERANCE), ((120, 132, 156), GROUND_TOLERANCE),
         ((138, 146, 168), GROUND_TOLERANCE)],                                        #   (lighter snow)
+    3: [((48, 48, 24), GROUND_TOLERANCE), ((60, 60, 36), GROUND_TOLERANCE),         # The tutorial map: dead grass
+        ((72, 72, 36), GROUND_TOLERANCE), ((60, 48, 36), GROUND_TOLERANCE)],         #   (and bare earth)
 }
 # The path is worked out from the monsters' waypoints (not its colour), so it is exactly where they walk
 PATH_WIDTH = 44                 # how wide the stone path is (spikes and barriers go inside this)
@@ -689,12 +719,15 @@ WAVES_PER_MUSIC_LEVEL = 10      # change 176: the music gets another layer every
 # ---------- The tutorial (change 178) ----------
 # 10 waves that can't be lost, on the tutorial map. The first 5 waves are guided (the screen goes grey except where
 # you have to click); the last 5 are yours to play. The monsters in each wave: Grunt, Runner, Tank, Flyer, Splitter, Boss.
-TUTORIAL_MAP = 0                # the map number the tutorial is played on (0 = Night Meadow until the tutorial map is added)
+TUTORIAL_MAP = 3                # the map number the tutorial is played on (change 188: its own map, "Map 4.png")
+CHOOSABLE_MAPS = 3              # change 188: only the first 3 maps are on the map select screen (the 4th is the tutorial's)
 TUTORIAL_WAVES = [(3, 0, 0, 0, 0, 0, ""), (4, 0, 0, 0, 0, 0, ""), (5, 0, 0, 0, 0, 0, ""), (5, 2, 0, 0, 0, 0, "Runners appear"),
                   (4, 2, 0, 1, 0, 0, "A Flyer!"), (6, 2, 0, 0, 0, 0, ""), (6, 3, 1, 0, 0, 0, "A Tank!"),
                   (7, 3, 1, 2, 0, 0, ""), (8, 4, 2, 2, 1, 0, "A Splitter!"), (6, 3, 2, 2, 1, 1, "The Boss!")]
-# Where the tutorial tells you to build (x, y), for each tutorial map - checked to be free ground / on the path
-TUTORIAL_SPOTS = {"Standard": (600, 470), "Splash": (470, 470), "Spikes": (600, 583)}
+# Where the tutorial tells you to build (x, y) on the tutorial map - checked to be free ground / on the path
+TUTORIAL_SPOTS = {"Standard": (935, 410), "Splash": (936, 572), "Spikes": (859, 422)}
+# (change 188, for the new tutorial map: the Standard tower on the grass by the path just after the first bridge,
+#  the Splash tower in the middle of the right-hand circle, and the Spikes on the path between them)
 TUTORIAL_START_CRYSTALS = 500   # enough to place everything the tutorial asks for
 TUTORIAL_MIN_HEALTH = 30        # the tutorial can't be lost: health never goes below this
 TUTORIAL_COINS = 60             # coins for the Store for finishing the tutorial (once)

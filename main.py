@@ -172,7 +172,8 @@ def get_mouse_position():
 
 
 def get_map_files():
-    """Returns the paths of up to 3 map images from assets/Maps, sorted by name."""
+    """Returns the paths of up to 4 map images from assets/Maps, sorted by name: the 3 maps on the map select
+    screen, then the tutorial map ("Map 4.png", change 188)."""
     if not os.path.isdir(MAPS_DIR):
         return []
 
@@ -183,9 +184,9 @@ def get_map_files():
             files.append(file_name)
     files.sort()
 
-    # Turn the first 3 file names into full paths
+    # Turn the first 4 file names into full paths
     paths = []
-    for file_name in files[:3]:
+    for file_name in files[:4]:
         paths.append(os.path.join(MAPS_DIR, file_name))
     return paths
 
@@ -2224,7 +2225,7 @@ class Game:
         # Load map images
         self.map_paths = get_map_files()
         self.map_previews = []
-        for path in self.map_paths:
+        for path in self.map_paths[:CHOOSABLE_MAPS]:       # (no card for the tutorial map - change 188)
             self.map_previews.append(load_image(path, (336, 188)))     # fits the hole in the card frame
         self.selected_map = 0
         self.selected_difficulty = "Easy"
@@ -2365,7 +2366,7 @@ class Game:
         self.card_frame_selected = load_image(os.path.join(UI_DIR, "card_frame_selected.png"))
         self.map_names = []                 # white name for each map
         self.map_names_selected = []        # gold name, used for the chosen map
-        for i in range(3):
+        for i in range(CHOOSABLE_MAPS):
             self.map_names.append(load_image(os.path.join(UI_DIR, f"map_name_{i + 1}.png")))
             self.map_names_selected.append(load_image(os.path.join(UI_DIR, f"map_name_{i + 1}_selected.png")))
         # Soft gold glow drawn behind the chosen card
@@ -2374,7 +2375,7 @@ class Game:
 
         # 3 map cards side by side (360 x 256 each), each 410 pixels further right
         self.map_boxes = []
-        for i in range(3):
+        for i in range(CHOOSABLE_MAPS):
             self.map_boxes.append(pygame.Rect(50 + i * 410, 106, 360, 256))
 
         # Easy / Medium / Hard pixel-art buttons (the chosen one has a gold border)
@@ -2861,8 +2862,8 @@ class Game:
         if tutorial:
             self.tutorial = Tutorial(self)
             self.help_timer = 0             # (the tutorial teaches the controls itself)
-        kinds = ["fireflies", "sand", "snow"]
-        counts = [28, 70, 110]
+        kinds = ["fireflies", "sand", "snow", "fireflies"]       # (the tutorial map has fireflies, like Night Meadow)
+        counts = [28, 70, 110, 28]
         if self.selected_map < len(kinds):
             for number in range(counts[self.selected_map]):
                 self.ambient.append(AmbientParticle(kinds[self.selected_map]))
@@ -3096,6 +3097,13 @@ class Game:
             for dx in [-WATER_CLEARANCE, 0, WATER_CLEARANCE]:
                 for dy in [-WATER_CLEARANCE, 0, WATER_CLEARANCE]:
                     self.ground_mask.erase(water_mask, (water.area.x + dx, water.area.y + dy))
+        # ...or on the things that stand up on the map, like trees and gravestones (change 188: the tutorial map has a
+        # picture of where they are - its dead trees are too thin to change the ground's colour, so GROUND_COLOURS
+        # alone would let towers be built on them)...
+        blocked_file = os.path.join(EFFECTS_DIR, "Map " + str(self.selected_map + 1) + " blocked.png")
+        if os.path.exists(blocked_file):
+            blocked = load_image(blocked_file, (WIDTH, HEIGHT))
+            self.ground_mask.erase(pygame.mask.from_surface(blocked), (0, 0))
         # ...or in a portal
         if self.selected_map in PORTALS:
             for (centre_x, centre_y, width, height, kind) in PORTALS[self.selected_map]:
@@ -3315,6 +3323,10 @@ class Game:
         It keeps a picture of the screen as it looks now, and draw() fades that picture out over the new screen."""
         self.old_screen = self.screen.copy()
         self.state = new_state
+        # Change 188: after the tutorial the tutorial map is still chosen, but it has no card on the map select
+        # screen - so go back to the first map (otherwise START would start a normal game on the tutorial map)
+        if new_state == "map_select" and self.selected_map >= CHOOSABLE_MAPS:
+            self.selected_map = 0
         self.screen_fade_left = SCREEN_FADE_FRAMES
 
     def draw_screen_fade(self):
@@ -4273,7 +4285,9 @@ class Game:
         start_x = self.path[0][0]
         start_y = self.path[0][1]
         bounce = int(6 * math.sin(pygame.time.get_ticks() / 150))
-        if start_y > HUD_HEIGHT + 130:
+        # (change 188: in the tutorial its message box is along the top of the screen and would hide the arrow,
+        # so there the arrow always goes below the portal)
+        if start_y > HUD_HEIGHT + 130 and self.tutorial is None:
             direction = 1                       # the arrow is above the portal and points down
         else:
             direction = -1                      # not enough room above: below the portal, pointing up
