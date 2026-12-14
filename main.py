@@ -2407,7 +2407,7 @@ class Game:
         self.store_picked = None        # the tower picked in "Your towers", ready to put in a loadout slot
         self.store_message = ""         # e.g. "Crystal Mine bought!" (shown for STORE_MESSAGE_FRAMES)
         self.store_message_timer = 0
-        self.coin_icon = make_art(COIN_ART, 3)
+        self.coin_icon = get_art("coin", COIN_ART, 3)
 
         # ----- Building defences -----
         # The Splitter's pictures, drawn smaller, for the Splitlings it splits into (loaded once here)
@@ -2444,13 +2444,13 @@ class Game:
         self.sounds = SoundBank()       # every sound effect and the music (made in code - see effects.py)
 
         # Pixel-art pictures (made once)
-        self.heart_icon = make_art(HEART_ART, ART_PIXEL)
-        self.skull_icon = make_art(SKULL_ART, ART_PIXEL)
-        self.star_picture = make_art(STAR_ART, 6)
-        self.empty_star_picture = make_art(EMPTY_STAR_ART, 6)
-        self.small_star = make_art(STAR_ART, 2)
-        self.trophy_icon = make_art(TROPHY_ART, 4)
-        self.meteor_picture = make_art(METEOR_ART, 6)
+        self.heart_icon = get_art("heart", HEART_ART, ART_PIXEL)
+        self.skull_icon = get_art("skull", SKULL_ART, ART_PIXEL)
+        self.star_picture = get_art("star", STAR_ART, 6)
+        self.empty_star_picture = get_art("star_empty", EMPTY_STAR_ART, 6)
+        self.small_star = get_art("star_small", STAR_ART, 2)
+        self.trophy_icon = get_art("trophy", TROPHY_ART, 4)
+        self.meteor_picture = get_art("meteor", METEOR_ART, 6)
         self.crystal_icon = load_image_by_height(CRYSTAL_IMAGE, 32)
         self.red_vignette = make_vignette((220, 20, 30))
         self.blue_vignette = make_vignette((120, 200, 255))
@@ -2465,7 +2465,7 @@ class Game:
 
         # A pixel-art mouse pointer (if the computer allows it)
         try:
-            pointer = make_art(CURSOR_ART, 2)
+            pointer = get_art("cursor", CURSOR_ART, 2)
             pygame.mouse.set_cursor(pygame.cursors.Cursor((0, 0), pointer))
         except (pygame.error, TypeError):
             pass
@@ -2474,9 +2474,9 @@ class Game:
         y = HEIGHT - 80
         if TEST_BUTTONS:
             y = SPAWN_BUTTON_Y - 76
-        self.abilities = [Ability("Meteor Strike", "Q", make_art(METEOR_ART, 5), METEOR_COOLDOWN, 14, y),
-                          Ability("Frost Nova", "W", make_art(SNOWFLAKE_ART, 5), FROST_COOLDOWN, 88, y),
-                          Ability("Bounty", "E", make_art(BAG_ART, 5), BOUNTY_COOLDOWN, 162, y)]
+        self.abilities = [Ability("Meteor Strike", "Q", get_art("power_meteor", METEOR_ART, 5), METEOR_COOLDOWN, 14, y),
+                          Ability("Frost Nova", "W", get_art("power_frost", SNOWFLAKE_ART, 5), FROST_COOLDOWN, 88, y),
+                          Ability("Bounty", "E", get_art("power_bounty", BAG_ART, 5), BOUNTY_COOLDOWN, 162, y)]
         # Saved progress (achievements and best waves)
         self.save_data = self.load_save()
         self.toasts = []
@@ -3014,7 +3014,7 @@ class Game:
             barrier_pictures.append(picture)
         self.tower_pictures["Barrier"] = {"pictures": barrier_pictures}
         # The Crystal Mine is pixel art made from letters in settings.py (change 150) - no picture file needed
-        self.tower_pictures["Mine"] = {"picture": make_art(MINE_ART, 4)}
+        self.tower_pictures["Mine"] = {"picture": get_art("crystal_mine", MINE_ART, 4)}
 
     def make_icons(self):
         """Small pictures for the menu and for dragging (guns pointing up)."""

@@ -56,6 +56,7 @@ FRONTS_DIR = os.path.join(MAPS_DIR, "Fronts")   # see-through pictures of things
 EFFECTS_DIR = os.path.join(MAPS_DIR, "Effects") # pictures of where the water is, for the flowing water
 MONSTERS_DIR = os.path.join(ASSETS_DIR, "Monsters")   # each monster has its own folder in here (e.g. Monsters/Grunt)
 TURRETS_DIR = os.path.join(ASSETS_DIR, "Turrets")
+ART_DIR = os.path.join(ASSETS_DIR, "Art")           # change 191: the little pixel-art icons, saved as pictures
 SOUND_DIR = os.path.join(ASSETS_DIR, "Sounds")     # the 8-bit sounds the game makes, saved after the first start
 CRYSTAL_IMAGE = os.path.join(ASSETS_DIR, "Crystal Image.png")
 

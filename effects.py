@@ -30,6 +30,24 @@ def make_art(rows, pixel):
                 pygame.draw.rect(picture, ART_COLOURS[letter], (column * pixel, row * pixel, pixel, pixel))
     return picture
 
+def get_art(name, rows, pixel):
+    """Change 191: a picture made of letters, kept as a .png file in assets/Art so it can be seen (and edited) with
+    the other pictures. Loaded from there if the file is there; otherwise it is made from the letters and saved.
+    (Delete a file in assets/Art to have it made again, e.g. after changing its letters in settings.py.)"""
+    path = os.path.join(ART_DIR, name + ".png")
+    if os.path.exists(path):
+        try:
+            return pygame.image.load(path).convert_alpha()
+        except pygame.error:
+            pass                        # a broken file: make the picture from the letters instead
+    picture = make_art(rows, pixel)
+    try:
+        os.makedirs(ART_DIR, exist_ok=True)
+        pygame.image.save(picture, path)
+    except (OSError, pygame.error):
+        pass                            # couldn't save (e.g. read-only folder) - the game carries on anyway
+    return picture
+
 
 font_cache = {}
 
