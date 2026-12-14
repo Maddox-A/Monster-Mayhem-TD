@@ -294,10 +294,10 @@ MONSTER_TYPES = {
     "Grunt": {"size": 1, "stride": 0.540, "speed": 2, "health": 200, "fly_height": 0, "slams": False, "cost": 10},
     "Tank": {"size": 1.6, "stride": 0.347, "speed": 1, "health": 1000, "fly_height": 0, "slams": False, "cost": 60},
     "Flyer": {"size": 1.1, "stride": 0.6, "speed": 2.5, "health": 250, "fly_height": 30, "slams": False, "cost": 25},
-    "Splitter": {"size": 1.2, "stride": 0.299, "speed": 1.5, "health": 600, "fly_height": 0, "slams": False,
+    "Splitter": {"size": 1.2, "stride": 0.260, "speed": 1.5, "health": 600, "fly_height": 0, "slams": False,
                  "cost": 40},
-    "Runner": {"size": 0.85, "stride": 0.816, "speed": 4, "health": 90, "fly_height": 0, "slams": False, "cost": 12},
-    "Boss": {"size": 2, "stride": 0.193, "speed": 1, "health": 2000, "fly_height": 0, "slams": True, "cost": 400},
+    "Runner": {"size": 0.85, "stride": 1.025, "speed": 4, "health": 90, "fly_height": 0, "slams": False, "cost": 12},
+    "Boss": {"size": 2, "stride": 0.214, "speed": 1, "health": 2000, "fly_height": 0, "slams": True, "cost": 400},
 }
 # Change 158: Flyer health 400 -> 250 and speed 3 -> 2.5 - with the long-range air towers now expensive (change
 # 155), the Flyer waves couldn't be stopped (they crossed a tower's range in about a second). Still tougher than
