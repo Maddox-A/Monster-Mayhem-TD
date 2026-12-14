@@ -8,3 +8,6 @@ showcase_save.json
 
 # Sounds the game makes by itself the first time it runs (assets/Sounds)
 assets/Sounds/
+
+# Working copies made by Claude Code agents
+.claude/
