@@ -2445,6 +2445,9 @@ class Tutorial:
                 area = region[1]
             if box.colliderect(area):
                 box.y = 60
+        panel = game.get_panel_rect()           # nor the box of the tower that has been clicked on
+        if panel is not None and box.colliderect(panel):
+            box.y = 60
         self.draw_box(screen, box, lines, self.is_info_step(step), True)
 
     def draw_tower_card(self, game, screen, step):
