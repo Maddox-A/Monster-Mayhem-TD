@@ -323,7 +323,7 @@ SLAM_EVERY = 420                # frames of walking between slams (7 seconds)
 SLAM_WIND_UP = 36               # frames it spends lifting its leg, standing still
 SLAM_RECOVER = 30               # frames it stays still after stamping, before walking on
 SLAM_SQUASH_FRAMES = 6          # frames it is squashed down a little as it lands (so the stamp looks heavy)
-SLAM_RADIUS = 110               # pixels: how far the shockwave reaches from its foot
+SLAM_RADIUS = 240               # pixels: how far the shockwave reaches from its foot
 SHOCKWAVE_FRAMES = 30           # frames the shockwave ring takes to spread out (0.5 seconds)
 SHOCKWAVE_COLOUR = (190, 110, 255)      # purple, like the flames on the Boss's claws
 SLAM_STUN_TIME = 240            # frames a tower stays stunned (4 seconds)
@@ -733,6 +733,11 @@ TUTORIAL_SPOTS = {"Standard": (935, 410), "Splash": (936, 572), "Spikes": (859, 
 # (change 188, for the new tutorial map: the Standard tower on the grass by the path just after the first bridge,
 #  the Splash tower in the middle of the right-hand circle, and the Spikes on the path between them)
 TUTORIAL_START_CRYSTALS = 500   # enough to place everything the tutorial asks for
+# Change 196: the tutorial's message box turns see-through after a few seconds (longer for longer messages)
+TUTORIAL_BOX_SOLID_FRAMES = 180         # 3 seconds...
+TUTORIAL_BOX_FRAMES_PER_LINE = 90       # ...plus 1.5 seconds for every line of writing
+TUTORIAL_BOX_FADED_ALPHA = 60           # how solid it is when faded (255 = solid)
+START_ARROW_ALONG = 90                  # how far along the path (pixels) the START arrow sits
 TUTORIAL_MIN_HEALTH = 30        # the tutorial can't be lost: health never goes below this
 TUTORIAL_POPUP_HEIGHT = 265     # change 190: the tutorial question's box (tall enough for the tick box)
 TUTORIAL_COINS = 60             # coins for the Store for finishing the tutorial (once)

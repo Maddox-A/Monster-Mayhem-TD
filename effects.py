@@ -100,8 +100,10 @@ def write_pixel_text(text, size, colour, chunky):
     else:
         scale = 1
     font = get_pixel_font(size // scale)
-    letters = font.render(text, False, colour)
-    outline = font.render(text, False, BLACK)
+    # Change 196: small writing has smoothed edges so it is easier to read; big titles stay blocky
+    smooth = not chunky
+    letters = font.render(text, smooth, colour)
+    outline = font.render(text, smooth, BLACK)
     thick = 2 // scale                  # outline thickness before scaling (2 pixels after)
     small = pygame.Surface((letters.get_width() + thick * 2, letters.get_height() + thick * 2), pygame.SRCALPHA)
     for dx in range(-thick, thick + 1):

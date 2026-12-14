@@ -1460,8 +1460,12 @@ class Board:
         for monster in self.monsters:
             if monster.reached_exit:
                 escaped.append(monster)
-                self.health = self.health - get_exit_damage(monster)
-                self.game.monster_escaped(self, monster)        # (red flash, shake, "-10")
+                damage = get_exit_damage(monster)
+                if self.game.tutorial is not None:
+                    damage = self.game.tutorial.exit_damage(damage)     # (change 196: see Tutorial.exit_damage)
+                self.health = self.health - damage
+                if damage > 0:
+                    self.game.monster_escaped(self, monster)    # (red flash, shake, "-10")
             else:
                 still_walking.append(monster)
         self.monsters = still_walking
@@ -2013,112 +2017,248 @@ class WaveManager:
 
 # ---------- Main game class ----------
 
+def get_path_point(path, distance):
+    """The point that is 'distance' game pixels along the path from its start, and the direction the path goes
+    there, as (x, y, direction_x, direction_y). Used by the START arrow and the tutorial's building spots."""
+    travelled = 0
+    for i in range(len(path) - 1):
+        start = path[i]
+        end = path[i + 1]
+        length = distance_between(start[0], start[1], end[0], end[1])
+        if length == 0:
+            continue
+        if travelled + length >= distance:
+            part = (distance - travelled) / length
+            return (start[0] + (end[0] - start[0]) * part, start[1] + (end[1] - start[1]) * part,
+                    (end[0] - start[0]) / length, (end[1] - start[1]) / length)
+        travelled = travelled + length
+    return (path[-1][0], path[-1][1], 1.0, 0.0)
+
+
+def get_path_length(path):
+    total = 0
+    for i in range(len(path) - 1):
+        total = total + distance_between(path[i][0], path[i][1], path[i + 1][0], path[i + 1][1])
+    return total
+
+
 class Tutorial:
-    """Change 178: the guide for the tutorial. It is a list of steps. Each step shows a message, and most of them
-    grey out the screen except for the place you have to click (a circle or a box). The tutorial only lets you
-    click or build where the step points - so it can't go wrong - until the last 5 waves, which are free play.
-    The kinds of step: "info" (click to carry on), "place" (build a tower in the circle), "start_wave",
-    "wave" (watch the wave), "click_tower", "upgrade", "ability" (use a hero power) and "free" (play on your own)."""
+    """Change 178 (rebuilt in change 196): the guide for the tutorial. It is a list of steps. Each step shows a
+    message, and most of them grey out the screen except for one place (a tower, a card, a button...). The player
+    can only click or build where the step points, so it can't go wrong. After 5 guided waves the tutorial
+    restarts and the player plays all 10 waves on their own.
+    Kinds of step: "info", "card", "monster" and "restart" (click to carry on), "place" (build in the circle),
+    "start_wave", "wave" (watch it), "click_tower", "upgrade", "ability", "fast_forward" and "free"."""
 
     def __init__(self, game):
         self.step_number = 0
         self.tower = None                   # the first tower the player builds (used in the later steps)
-        self.free = False                   # True for the last 5 waves
+        self.free = False                   # True when the player plays on their own
+        self.alert = False                  # True while "a monster got through" is up (the game is frozen)
+        self.escape_seen = False            # a monster has got to the exit and it has been explained
+        self.box_age = 0                    # frames the message box has shown (it turns see-through after a while)
+        self.spot = None                    # where the current "place" step wants the defence (x, y)
+        self.start_count = 0                # how many of that defence there were when the step began
+        self.start_speed = 0
         self.steps = self.make_steps()
 
     def make_steps(self):
-        """All the steps, in order. region: where to point at - ("circle", x, y, radius) or the name of a part of
-        the screen: "hud", "wave_button", ("card", tower name), ("ability", number), "tower", "upgrade"."""
-        spot = TUTORIAL_SPOTS
-        steps = [
-            {"kind": "info", "text": ["Welcome to Monster Mayhem TD!",
-                                      "Monsters come out of the glowing START portal and walk along the path",
-                                      "to the exit. Build defences to stop them before they get there."]},
-            {"kind": "info", "region": ["hud"], "text": ["This is your top bar: your HEALTH on the left and your",
-                                                         "CRYSTALS (your money) next to it. Monsters that reach the exit",
-                                                         "take away health. This tutorial can't be lost - the real game can!"]},
-            {"kind": "place", "tower": "Standard", "region": [("circle", spot["Standard"][0], spot["Standard"][1], 48),
-                                                              ("card", "Standard")],
-             "text": ["Let's build your first tower. Drag the STANDARD tower (card 1, or press 1)",
-                      "to the glowing circle and click to put it down.",
-                      "Anywhere else turns red - that's the only place for now."]},
-            {"kind": "start_wave", "wave": 1, "region": ["wave_button"],
-             "text": ["Now click START WAVE (or press Space) to send the first monsters."]},
-            {"kind": "wave", "wave": 1, "text": ["Your tower shoots monsters that come into its range (the circle).",
-                                                  "Every monster you beat gives you crystals. Watch!"]},
-            {"kind": "click_tower", "region": ["tower"], "text": ["Click your tower to open its box."]},
-            {"kind": "upgrade", "region": ["upgrade"],
-             "text": ["Upgrades make a tower stronger. Each tower has 2 paths with 2 tiers -",
-                      "the little boxes turn green as you buy them. Buy the first upgrade now.",
-                      "(SELL gives back 70% of what you spent. Press T to change what it aims at.)"]},
-            {"kind": "info", "text": ["CONTROLS:  1-8 = pick a defence    Space = start wave    F = fast forward",
-                                      "P = pause    T = change what a tower aims at    H = help    Esc = menu",
-                                      "Q / W / E = hero powers.  Right click cancels.",
-                                      "A number on a card turns RED when you can't afford that tower."]},
-            {"kind": "place", "tower": "Splash", "region": [("circle", spot["Splash"][0], spot["Splash"][1], 48),
-                                                             ("card", "Splash")],
-             "text": ["Now the SPLASH tower (card 2). Its explosions hurt groups of monsters,",
-                      "and it can shoot FLYING monsters. Build it in the circle."]},
-            {"kind": "start_wave", "wave": 2, "region": ["wave_button"], "text": ["Start wave 2."]},
-            {"kind": "wave", "wave": 2, "text": ["Good! More monsters each wave. Keep watching."]},
-            {"kind": "place", "tower": "Spikes", "region": [("circle", spot["Spikes"][0], spot["Spikes"][1], 45),
-                                                            ("card", "Spikes")],
-             "text": ["SPIKES (card 7) go ON the path and hurt every monster that walks over them",
-                      "(they last 10 monsters). You can put spikes on top of each other for more damage.",
-                      "BARRIERS (card 8) block the path until broken - but Flyers fly right over both!"]},
-            {"kind": "start_wave", "wave": 3, "region": ["wave_button"], "text": ["Start wave 3."]},
-            {"kind": "wave", "wave": 3, "text": ["Spikes and towers working together. Nice."]},
-            {"kind": "info", "text": ["Coming up: a FLYER! Flyers fly over the path, so only some towers can shoot them:",
-                                      "SPLASH, POISON and the SNIPER. Standard and Slowing towers can't reach them!",
-                                      "The panel at the bottom warns you a few waves before Flyers arrive."]},
-            {"kind": "start_wave", "wave": 4, "region": ["wave_button"], "text": ["Start wave 4 (Runners are fast and weak)."]},
-            {"kind": "ability", "number": 1, "region": [("ability", 1)],
-             "text": ["HERO POWERS (bottom left) - each has a cooldown and only 3 uses per game:",
-                      "Q Meteor Strike - a big explosion where you click    W Frost Nova - slows ALL monsters",
-                      "E Bounty - double crystals for 10 seconds. Click FROST NOVA now (or press W)."]},
-            {"kind": "wave", "wave": 4, "text": ["Frost Nova slowed everything down. Save your powers for tough moments!"]},
-            {"kind": "start_wave", "wave": 5, "region": ["wave_button"], "text": ["Start wave 5 - here comes the Flyer."]},
-            {"kind": "wave", "wave": 5, "text": ["Your Splash tower can shoot it. A Standard tower alone could not."]},
-            {"kind": "info", "text": ["STARS: when you beat ALL the waves, you get 3 stars for finishing with 80+ health,",
-                                      "2 stars for 40+ health and 1 star for less. In the real game that's 50 waves!",
-                                      "Between waves you earn crystals - spend them on new towers and upgrades.",
-                                      "Now it's YOUR turn! Build what you like and beat the last 5 waves."]},
-            {"kind": "free", "text": ["Your turn! Build, upgrade and use hero powers however you like. Start the waves yourself."]},
-        ]
+        """All the steps, in order. region: what to leave bright - "hud", "health", "wave_button", "speed",
+        "spot" (where to build), "tower", "upgrade", ("card", tower) or ("ability", number)."""
+        steps = []
+        self.add_info(steps, ["Welcome to Monster Mayhem TD!",
+                              "Monsters come out of the START portal and walk along the path to the exit.",
+                              "Build defences to stop them before they get there."], [])
+        self.add_info(steps, ["This is your top bar: your HEALTH on the left and your",
+                              "CRYSTALS (your money) next to it. Monsters that reach the exit",
+                              "take away health. The tutorial can't be lost - the real game can!"], ["hud"])
+        self.add_place(steps, "Standard", 0.14, ["Let's build your first tower. Drag the STANDARD tower (card 1,",
+                                                 "or press 1) to the glowing circle and click to put it down."])
+        self.add_step(steps, "start_wave", ["Now click START WAVE (or press Space) to send the first monsters."],
+                      ["wave_button"])
+        self.add_step(steps, "wave", ["Your tower shoots monsters that come into its range.",
+                                      "Every monster you beat gives you crystals. Watch!"], [])
+        self.add_info(steps, ["If a monster reaches the exit, your health here goes down.",
+                              "At 0 health you lose - but you can't lose the tutorial."], ["health"])
+        steps[-1]["only_if_no_escape"] = True
+        self.add_step(steps, "click_tower", ["Click your tower to open its box."], ["tower"])
+        self.add_step(steps, "upgrade", ["Upgrades make a tower stronger. Each tower has 2 paths with 2 tiers.",
+                                         "Buy the first one now. (SELL gives back 70%, T changes its target.)"],
+                      ["upgrade"])
+        self.add_info(steps, ["CONTROLS:  1-8 pick a defence   Space start wave   F fast forward",
+                              "P pause   T change what a tower aims at   H help   Esc menu",
+                              "Q / W / E hero powers.  Right click cancels.",
+                              "A number on a card turns RED when you can't afford it."], [])
+        # ----- every defence, one at a time -----
+        self.add_card(steps, "Standard", ["STANDARD TOWER", "Cheap and quick. Shoots one", "monster at a time. Ground only."])
+        self.add_card(steps, "Splash", ["SPLASH TOWER", "Explosions hurt groups. Hits", "ground AND flying monsters."])
+        self.add_card(steps, "Slowing", ["SLOWING TOWER", "Ice shots slow monsters, so", "your towers get more hits."])
+        self.add_card(steps, "Poison", ["POISON TOWER", "Monsters keep losing health.", "Great against tough ones."])
+        self.add_card(steps, "Sniper", ["SNIPER", "Huge range and damage, but", "expensive. Hits air too."])
+        self.add_card(steps, "Support", ["SUPPORT TOWER", "Doesn't shoot. Towers near it", "fire faster."])
+        self.add_card(steps, "Spikes", ["SPIKES", "Go ON the path and hurt what", "walks over them (10 monsters)."])
+        self.add_card(steps, "Barrier", ["BARRIER", "Blocks the path until monsters", "break it. Flyers fly over it."])
+        # ----- every monster, one at a time -----
+        for name in ["Grunt", "Runner", "Tank", "Flyer", "Splitter", "Boss"]:
+            self.add_step(steps, "monster", [name.upper()] + wrap_text(MONSTER_NOTES[name], 30), [])
+            steps[-1]["monster"] = name
+        # ----- waves 2 to 5, building more as you go -----
+        self.add_place(steps, "Splash", 0.24, ["Build a SPLASH tower (card 2) in the circle."])
+        self.add_place(steps, "Standard", 0.34, ["More towers means fewer monsters get through. Add a STANDARD."])
+        self.add_step(steps, "start_wave", ["Start wave 2."], ["wave_button"])
+        self.add_step(steps, "fast_forward", ["FAST FORWARD: click the button (or press F) to speed up the game."],
+                      ["speed"])
+        self.add_step(steps, "wave", ["Press the button or F again to change the speed. Keep watching."], [])
+        self.add_place(steps, "Slowing", 0.19, ["Build a SLOWING tower (card 3) to slow them down."])
+        self.add_place(steps, "Standard", 0.46, ["Another STANDARD tower here."])
+        self.add_place(steps, "Spikes", 0.6, ["Now SPIKES (card 7), on the path. Stack them for more damage."])
+        self.add_step(steps, "start_wave", ["Start wave 3."], ["wave_button"])
+        self.add_step(steps, "wave", ["Spikes and towers working together. Nice."], [])
+        self.add_info(steps, ["Coming up: FLYERS! Only SPLASH, POISON and the SNIPER reach them.",
+                              "The panel at the bottom warns you a few waves before they arrive."], [])
+        self.add_place(steps, "Splash", 0.55, ["Add a second SPLASH tower for the Flyers."])
+        self.add_place(steps, "Standard", 0.66, ["And a STANDARD tower further along."])
+        self.add_step(steps, "start_wave", ["Start wave 4."], ["wave_button"])
+        self.add_step(steps, "ability", ["HERO POWERS (bottom left): a cooldown and 3 uses per game each.",
+                                         "Q Meteor Strike   W Frost Nova (slows ALL)   E Bounty (crystals x2)",
+                                         "Click FROST NOVA now (or press W)."], [("ability", 1)])
+        steps[-1]["number"] = 1
+        self.add_step(steps, "wave", ["Save your hero powers for tough moments!"], [])
+        self.add_place(steps, "Standard", 0.78, ["One more STANDARD tower near the end."])
+        self.add_place(steps, "Splash", 0.86, ["And a SPLASH tower to finish off what's left."])
+        self.add_step(steps, "start_wave", ["Start wave 5."], ["wave_button"])
+        self.add_step(steps, "wave", ["Watch your defence work."], [])
+        self.add_info(steps, ["STARS: beat ALL the waves with 80+ health for 3 stars,",
+                              "40+ health for 2 stars, or less for 1. The real game has 50 waves!"], [])
+        self.add_step(steps, "restart", ["Well done - you know everything now!",
+                                         "The tutorial starts again from wave 1 and YOU play all 10 waves."], [])
+        self.add_step(steps, "free", ["Your turn! Build, upgrade and use your powers. Start the waves yourself."], [])
         return steps
+
+    def add_step(self, steps, kind, text, region):
+        steps.append({"kind": kind, "text": text, "region": region})
+
+    def add_info(self, steps, text, region):
+        self.add_step(steps, "info", text, region)
+
+    def add_place(self, steps, name, along, text):
+        """A step that asks for a defence near a point 'along' the path (0 = the start, 1 = the exit)."""
+        self.add_step(steps, "place", text, ["spot", ("card", name)])
+        steps[-1]["tower"] = name
+        steps[-1]["along"] = along
+
+    def add_card(self, steps, name, text):
+        self.add_step(steps, "card", text, [("card", name)])
+        steps[-1]["tower"] = name
 
     def current(self):
         if self.step_number >= len(self.steps):
             return None
         return self.steps[self.step_number]
 
+    def is_info_step(self, step):
+        return step["kind"] in ["info", "card", "monster", "restart"]
+
     def advance(self, game):
+        """Goes to the next step and gets it ready."""
         self.step_number = self.step_number + 1
+        self.box_age = 0
         game.play_sound("pick")
         step = self.current()
-        if step is not None and step["kind"] == "free":
+        if step is None:
+            return
+        if "only_if_no_escape" in step and self.escape_seen:
+            self.advance(game)                  # the health was already explained when a monster got through
+            return
+        if step["kind"] == "free":
             self.free = True
-        if step is not None and step["kind"] == "click_tower":
-            game.selected = None            # (a new tower is chosen when it's built - the player has to click it)
+        if step["kind"] == "click_tower":
+            game.selected = None                # (a new tower is chosen when built - the player has to click it)
+        if step["kind"] == "fast_forward":
+            self.start_speed = game.speed_number
+        if step["kind"] == "place":
+            self.prepare_place(game, step)
+
+    def continue_info(self, game):
+        """"Click to continue" was clicked."""
+        if self.current()["kind"] == "restart":
+            game.restart_tutorial_for_free_play()
+        else:
+            self.advance(game)
+
+    def prepare_place(self, game, step):
+        """Finds where this step's defence should go, makes sure there are enough crystals and counts how many
+        of it there are already (so building one more finishes the step)."""
+        self.start_count = self.count_built(game, step["tower"])
+        cost = TOWER_TYPES[step["tower"]]["cost"]
+        if game.player.crystals < cost:
+            game.player.crystals = cost         # the tutorial gives you what you need
+        self.spot = self.find_spot(game, step["tower"], step["along"])
+
+    def count_built(self, game, name):
+        if name == "Spikes":
+            return len(game.player.spikes)
+        if name == "Barrier":
+            return len(game.player.barriers)
+        count = 0
+        for tower in game.player.towers:
+            if tower.kind == name:
+                count = count + 1
+        return count
+
+    def find_spot(self, game, name, along):
+        """A place the defence can really be built, near the point 'along' the path: a linear search outwards in
+        rings (spikes go on the path itself). Working it out here means it still fits if the map changes."""
+        length = get_path_length(game.path)
+        guide = game.tutorial
+        game.tutorial = None                    # (so can_place only checks the map, not the tutorial's rule)
+        found = None
+        for shift in [0, 30, -30, 60, -60, 100, -100, 150, -150]:
+            point = get_path_point(game.path, max(0, min(length, along * length + shift)))
+            if TOWER_TYPES[name]["placed_on"] == "path":
+                if game.can_place(name, int(point[0]), int(point[1])):
+                    found = (int(point[0]), int(point[1]))
+                    break
+                continue
+            for radius in [62, 75, 90, 110]:
+                for turn in range(0, 360, 20):
+                    x = int(point[0] + math.cos(math.radians(turn)) * radius)
+                    y = int(point[1] + math.sin(math.radians(turn)) * radius)
+                    if found is None and 60 < x < WIDTH - MENU_WIDTH - 40 and 230 < y < HEIGHT - 110:
+                        if game.can_place(name, x, y):
+                            found = (x, y)
+            if found is not None:
+                break
+        game.tutorial = guide
+        if found is None:
+            found = (WIDTH // 2, HEIGHT // 2)   # (validation: should never happen)
+        return found
 
     def get_regions(self, game):
-        """The places the current step points at, as a list of ("circle", x, y, radius) or ("rect", Rect)."""
+        """The places the current step leaves bright, as ("circle", x, y, radius) or ("rect", Rect)."""
+        health = ("rect", pygame.Rect(60, 8, 255, 34))
+        if self.alert:
+            return [health]
         step = self.current()
         regions = []
-        if step is None or "region" not in step:
+        if step is None:
             return regions
         for name in step["region"]:
-            if isinstance(name, tuple) and name[0] == "circle":
-                regions.append(name)
-            elif isinstance(name, tuple) and name[0] == "card":
+            if isinstance(name, tuple) and name[0] == "card":
                 number = game.get_menu_order().index(name[1])
                 regions.append(("rect", game.get_card_rect(number)))
             elif isinstance(name, tuple) and name[0] == "ability":
                 regions.append(("rect", game.abilities[name[1]].rect))
             elif name == "hud":
                 regions.append(("rect", pygame.Rect(0, 0, WIDTH, HUD_HEIGHT)))
+            elif name == "health":
+                regions.append(health)
             elif name == "wave_button":
                 regions.append(("rect", game.wave_button.rect))
+            elif name == "speed":
+                regions.append(("rect", game.speed_button.rect))
+            elif name == "spot" and self.spot is not None:
+                regions.append(("circle", self.spot[0], self.spot[1], 46))
             elif name == "tower" and self.tower is not None:
                 regions.append(("circle", self.tower.x, self.tower.y - 8, 40))
             elif name == "upgrade":
@@ -2133,123 +2273,208 @@ class Tutorial:
         return region[1].collidepoint(pos)
 
     def allows_place(self, game, name, x, y):
-        """Can the player put this defence here? Only where a "place" step points (or anywhere in free play)."""
+        """Can the player put this defence here? Only where a "place" step points (anywhere in free play)."""
         step = self.current()
         if self.free or step is None:
             return True
-        if step["kind"] != "place" or name != step["tower"]:
+        if step["kind"] != "place" or name != step["tower"] or self.spot is None:
             return False
-        for region in self.get_regions(game):
-            if region[0] == "circle" and distance_between(x, y, region[1], region[2]) <= region[3]:
-                return True
-        return False
+        return distance_between(x, y, self.spot[0], self.spot[1]) <= 46
+
+    def exit_damage(self, damage):
+        """A monster got to the exit: how much health it takes. The first time in the guided part it takes health
+        (so you can see it go down), then the game freezes to explain it, and after that monsters do no damage."""
+        if self.free:
+            return damage
+        if not self.escape_seen:
+            self.escape_seen = True
+            self.alert = True
+            self.box_age = 0
+            return damage
+        return 0
 
     def handle_event(self, game, event):
         """Called for every click and key press in the game. Returns True if the tutorial dealt with it (so the
-        game ignores it): info steps carry on when clicked, and clicks away from the pointed-at place are blocked."""
+        game ignores it)."""
+        escape = event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE
+        if self.alert:
+            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                self.alert = False
+                self.box_age = 0
+                game.play_sound("pick")
+            return not escape
         step = self.current()
-        if step is None or self.free or step["kind"] == "wave":
+        if step is None or self.free or step["kind"] == "wave" or escape:
             return False
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-            if step["kind"] == "info":
-                self.advance(game)
+            if self.is_info_step(step):
+                self.continue_info(game)
                 return True
             for region in self.get_regions(game):
                 if self.in_region(region, event.pos):
                     return False
             if game.dragging is not None and step["kind"] == "place":
-                return False                # (dropping the tower - can_place decides if it is allowed)
+                return False                    # (dropping the tower - can_place decides if it is allowed)
             game.play_sound("nope")
             return True
         if event.type == pygame.KEYDOWN:
-            if event.key == pygame.K_ESCAPE:
-                return False
-            if step["kind"] == "info":
+            if self.is_info_step(step):
                 if event.key in [pygame.K_SPACE, pygame.K_RETURN]:
-                    self.advance(game)
+                    self.continue_info(game)
                 return True
-            allowed = []
+            allowed = None
             if step["kind"] == "place":
-                allowed = [pygame.K_1 + game.get_menu_order().index(step["tower"])]
+                allowed = pygame.K_1 + game.get_menu_order().index(step["tower"])
             elif step["kind"] == "start_wave":
-                allowed = [pygame.K_SPACE]
+                allowed = pygame.K_SPACE
             elif step["kind"] == "ability":
-                allowed = [[pygame.K_q, pygame.K_w, pygame.K_e][step["number"]]]
-            if event.key in allowed:
-                return False
-            return True
+                allowed = [pygame.K_q, pygame.K_w, pygame.K_e][step["number"]]
+            elif step["kind"] == "fast_forward":
+                allowed = pygame.K_f
+            return event.key != allowed
         return False
 
     def update(self, game):
         """Every frame: has the player done what the current step asks? If so, go on to the next step."""
+        self.box_age = self.box_age + 1
         step = self.current()
-        if step is None:
+        if step is None or self.alert:
             return
         kind = step["kind"]
+        done = False
         if kind == "place":
-            for tower in game.player.towers + game.player.spikes:
-                if getattr(tower, "kind", "Spikes") == step["tower"]:
-                    if self.tower is None and step["tower"] == "Standard":
-                        self.tower = tower
-                    self.advance(game)
-                    break
+            done = self.count_built(game, step["tower"]) > self.start_count
+            if done and self.tower is None and step["tower"] == "Standard":
+                self.tower = game.player.towers[-1]
         elif kind == "start_wave":
-            if game.waves.wave_number >= step["wave"]:
-                self.advance(game)
+            done = game.wave_is_running()
         elif kind == "wave":
-            if game.waves.wave_number >= step["wave"] and not game.wave_is_running():
-                self.advance(game)
+            done = not game.wave_is_running()
         elif kind == "click_tower":
-            if game.selected is self.tower:
-                self.advance(game)
+            done = game.selected is self.tower
         elif kind == "upgrade":
-            if self.tower is not None and len(self.tower.upgrades) >= 1:
-                self.advance(game)
+            done = self.tower is not None and len(self.tower.upgrades) >= 1
         elif kind == "ability":
-            if game.abilities[step["number"]].uses_left < ABILITY_MAX_USES:
-                self.advance(game)
+            done = game.abilities[step["number"]].uses_left < ABILITY_MAX_USES
+        elif kind == "fast_forward":
+            done = game.speed_number != self.start_speed
+        if done:
+            self.advance(game)
+
+    # ----- Drawing -----
+    def draw_dim(self, screen, regions):
+        """Greys out the screen except the regions, with a pulsing yellow ring round each one."""
+        dark = make_layer(screen, (WIDTH, HEIGHT))
+        dark.fill((0, 0, 0, 150))
+        for region in regions:
+            if region[0] == "circle":
+                draw_circle(dark, (0, 0, 0, 0), (region[1], region[2]), region[3])
+            else:
+                draw_rect(dark, (0, 0, 0, 0), region[1].inflate(10, 10), border_radius=8)
+        screen.blit(dark, (0, 0))
+        pulse = 3 + int(3 * math.sin(pygame.time.get_ticks() / 150))
+        for region in regions:
+            if region[0] == "circle":
+                draw_circle(screen, YELLOW, (region[1], region[2]), region[3] + pulse, 3)
+            else:
+                draw_rect(screen, YELLOW, region[1].inflate(10 + 2 * pulse, 10 + 2 * pulse), 3, border_radius=8)
+
+    def get_box_alpha(self, box, lines):
+        """The message box turns see-through after a while (longer messages stay solid longer), so the top of the
+        map can be seen. Putting the mouse back on it makes it solid again."""
+        if box.collidepoint(get_mouse_position()):
+            return 255
+        solid_frames = TUTORIAL_BOX_SOLID_FRAMES + TUTORIAL_BOX_FRAMES_PER_LINE * lines
+        if self.box_age <= solid_frames:
+            return 255
+        return max(TUTORIAL_BOX_FADED_ALPHA, 255 - (self.box_age - solid_frames) * 6)
+
+    def draw_continue(self, screen, centre):
+        if (pygame.time.get_ticks() // 500) % 2 == 0:
+            draw_pixel_text(screen, "Click to continue", 22, YELLOW, centre)
+
+    def draw_box(self, screen, box, lines, click_text, can_fade):
+        """The message box, drawn on its own layer so it can fade."""
+        layer = make_layer(screen, (box.width, box.height))
+        draw_pixel_panel(layer, pygame.Rect(0, 0, box.width, box.height), (22, 16, 40, 240))
+        y = 36
+        for line in lines:
+            draw_pixel_text(layer, line, 26, WHITE, (box.width // 2, y))
+            y = y + 30
+        if click_text:
+            self.draw_continue(layer, (box.width // 2, box.height - 16))
+        draw_pixel_text(layer, "TUTORIAL", 18, (170, 170, 220), (50, 13))
+        if can_fade:
+            layer.set_alpha(self.get_box_alpha(box, len(lines)))
+        screen.blit(layer, box.topleft)
 
     def draw(self, game):
-        """The greyed-out screen with the pulsing ring round the place to click, and the message box."""
         step = self.current()
         if step is None:
             return
         screen = game.canvas
+        if self.alert:
+            self.draw_dim(screen, self.get_regions(game))
+            lines = ["A monster got through! Each one that reaches the exit takes health",
+                     "(see it at the top left). Don't worry: for the rest of this lesson",
+                     "they can't take any more. In the real game they can!"]
+            self.draw_box(screen, pygame.Rect(130, 250, 880, 160), lines, True, False)
+            return
+        if step["kind"] == "monster":
+            self.draw_monster_card(game, screen, step)
+            return
+        if step["kind"] == "card":
+            self.draw_tower_card(game, screen, step)
+            return
+        if step["kind"] == "restart":
+            self.draw_dim(screen, [])
+            self.draw_box(screen, pygame.Rect(130, 250, 880, 140), step["text"], True, False)
+            return
         regions = self.get_regions(game)
         if len(regions) > 0:
-            dark = make_layer(screen, (WIDTH, HEIGHT))     # (sharp on the screen - change 192)
-            dark.fill((0, 0, 0, 150))
-            for region in regions:
-                if region[0] == "circle":
-                    draw_circle(dark, (0, 0, 0, 0), (region[1], region[2]), region[3])
-                else:
-                    draw_rect(dark, (0, 0, 0, 0), region[1].inflate(10, 10), border_radius=8)
-            screen.blit(dark, (0, 0))
-            pulse = 3 + int(3 * math.sin(pygame.time.get_ticks() / 150))
-            for region in regions:
-                if region[0] == "circle":
-                    draw_circle(screen, YELLOW, (region[1], region[2]), region[3] + pulse, 3)
-                else:
-                    draw_rect(screen, YELLOW, region[1].inflate(10 + 2 * pulse, 10 + 2 * pulse), 3, border_radius=8)
-        # the message box: at the top, or lower down if the top is where the player has to click
+            self.draw_dim(screen, regions)
         lines = step["text"]
-        height = 28 + 28 * len(lines) + 14
-        box = pygame.Rect((WIDTH - 180 - 840) // 2, 60, 840, height)
+        height = 36 + 30 * len(lines) + 16
+        box = pygame.Rect((WIDTH - MENU_WIDTH - 880) // 2, 60, 880, height)
         for region in regions:
             if region[0] == "circle":
                 area = pygame.Rect(region[1] - region[3], region[2] - region[3], region[3] * 2, region[3] * 2)
             else:
                 area = region[1]
             if box.colliderect(area):
-                box.y = HEIGHT - 70 - height - 90
-        draw_pixel_panel(screen, box, (22, 16, 40, 235))
-        y = box.y + 28
-        for line in lines:
-            draw_pixel_text(screen, line, 20, WHITE, (box.centerx, y))
-            y = y + 28
-        if step["kind"] == "info" and (pygame.time.get_ticks() // 500) % 2 == 0:
-            draw_pixel_text(screen, "Click to continue", 18, YELLOW, (box.centerx, box.bottom - 12))
-        draw_pixel_text(screen, "TUTORIAL", 16, (170, 170, 220), (box.x + 50, box.y + 12))
+                box.y = HEIGHT - 160 - height
+        self.draw_box(screen, box, lines, self.is_info_step(step), True)
+
+    def draw_tower_card(self, game, screen, step):
+        """A tower introduction: everything grey but its card, with a box coming off the card."""
+        regions = self.get_regions(game)
+        self.draw_dim(screen, regions)
+        card = regions[0][1]
+        box = pygame.Rect(card.x - 470, min(max(card.y, 70), HEIGHT - 260), 420, 180)
+        draw_line(screen, YELLOW, (box.right, box.centery), (card.x - 6, card.centery), 4)
+        draw_pixel_panel(screen, box, (22, 16, 40, 245))
+        draw_pixel_text(screen, step["text"][0], 34, YELLOW, (box.centerx, box.y + 32))
+        y = box.y + 76
+        for line in step["text"][1:]:
+            draw_pixel_text(screen, line, 26, WHITE, (box.centerx, y))
+            y = y + 30
+        self.draw_continue(screen, (box.centerx, box.bottom - 18))
+
+    def draw_monster_card(self, game, screen, step):
+        """A monster introduction: its walking picture and what it does, over the greyed screen."""
+        self.draw_dim(screen, [])
+        box = pygame.Rect(200, 190, 760, 300)
+        draw_pixel_panel(screen, box, (22, 16, 40, 245))
+        frames = game.monster_animations[step["monster"]]["right"]
+        picture = frames[(pygame.time.get_ticks() // 70) % len(frames)]
+        screen.blit(picture, picture.get_rect(center=(box.x + 160, box.centery + 14)))
+        draw_pixel_text(screen, "MEET THE MONSTERS", 26, (170, 170, 220), (box.centerx, box.y + 26))
+        draw_pixel_text(screen, step["text"][0], 48, YELLOW, (box.x + 510, box.y + 84))
+        y = box.y + 136
+        for line in step["text"][1:]:
+            draw_pixel_text(screen, line, 26, WHITE, (box.x + 510, y))
+            y = y + 30
+        self.draw_continue(screen, (box.centerx, box.bottom - 20))
 
 
 class Game:
@@ -2854,6 +3079,15 @@ class Game:
         self.selected_difficulty = "Easy"
         self.start_game(tutorial=True)
 
+    def restart_tutorial_for_free_play(self):
+        """Change 196: after the guided waves the tutorial starts again, and the player plays all 10 waves."""
+        self.start_tutorial()
+        guide = self.tutorial
+        for number in range(len(guide.steps)):
+            if guide.steps[number]["kind"] == "free":
+                guide.step_number = number
+        guide.free = True
+
     def start_game(self, tutorial=False):
         """Sets up a new game with the chosen map and difficulty (or the tutorial if tutorial is True)."""
         self.tutorial = None
@@ -3446,7 +3680,9 @@ class Game:
             if self.paused and not self.is_finished():
                 self.update_music()
                 return
-            if not self.show_settings and not self.show_quit_popup and self.slot_popup is None and not self.is_finished():
+            frozen = self.tutorial is not None and self.tutorial.alert      # (change 196: explaining the health)
+            if (not self.show_settings and not self.show_quit_popup and self.slot_popup is None and not frozen
+                    and not self.is_finished()):
                 # At 2x speed everything is updated twice each frame, at 4x four times, and so on
                 # (so the game runs faster but everything still moves exactly the same way)
                 for step in range(GAME_SPEEDS[self.speed_number]):
@@ -4353,50 +4589,41 @@ class Game:
         self.draw_start_arrow()
 
     def draw_start_arrow(self):
-        """Change 168: a bouncing pixel arrow and the word START by the entrance portal, so it is clear where the
-        monsters come from. It points down at the portal from above (or up from below if there is no room above)."""
-        start_x = self.path[0][0]
-        start_y = self.path[0][1]
-        bounce = int(6 * math.sin(pygame.time.get_ticks() / 150))
-        # (change 188: in the tutorial its message box is along the top of the screen and would hide the arrow,
-        # so there the arrow always goes below the portal)
-        if start_y > HUD_HEIGHT + 130 and self.tutorial is None:
-            direction = 1                       # the arrow is above the portal and points down
-        else:
-            direction = -1                      # not enough room above: below the portal, pointing up
-        tip_y = start_y - direction * (70 + bounce)
-        # A pixel arrow: a shaft and a head made of squares (ARROW_PIXEL big), drawn with a black outline
-        size = ARROW_PIXEL
-        shape = ["..XXX..",
-                 "..XXX..",
-                 "..XXX..",
+        """Change 196: a bouncing pixel arrow ON the path just after the entrance portal, pointing the way the
+        monsters walk, so it is clear where they start. It disappears after the first wave."""
+        if self.waves.wave_number > 1:
+            return
+        if self.waves.wave_number == 1 and not self.wave_is_running():
+            return
+        bounce = 8 * math.sin(pygame.time.get_ticks() / 150)
+        x, y, direction_x, direction_y = get_path_point(self.path, START_ARROW_ALONG + bounce)
+        side_x = -direction_y
+        side_y = direction_x
+        # The arrow is made of squares: a column is one step along the path, a row one step across it
+        shape = ["...X...",
+                 "...XX..",
+                 "XXXXXX.",
                  "XXXXXXX",
-                 ".XXXXX.",
-                 "..XXX.."]                     # (the top row is the back of the arrow, the bottom row the tip)
-        top = tip_y - direction * 0 - (len(shape) * size if direction == 1 else 0)
-        for row in range(len(shape)):
-            if direction == 1:
-                y = top + row * size
-            else:
-                y = tip_y + (len(shape) - 1 - row) * size
-            for column in range(len(shape[row])):
-                if shape[row][column] == "X":
-                    x = start_x - (len(shape[row]) * size) // 2 + column * size
-                    draw_rect(self.canvas, BLACK, (x - 2, y - 2, size + 4, size + 4))
-        for row in range(len(shape)):
-            if direction == 1:
-                y = top + row * size
-            else:
-                y = tip_y + (len(shape) - 1 - row) * size
-            for column in range(len(shape[row])):
-                if shape[row][column] == "X":
-                    x = start_x - (len(shape[row]) * size) // 2 + column * size
-                    draw_rect(self.canvas, (255, 90, 70), (x, y, size, size))
-        label_y = top - 18 if direction == 1 else tip_y + len(shape) * size + 18
-        label_x = min(max(start_x, 45), WIDTH - 45)         # (kept on the screen when the portal is at the edge)
-        draw_pixel_text(self.canvas, "START", 24, WHITE, (label_x, label_y))
+                 "XXXXXX.",
+                 "...XX..",
+                 "...X..."]
+        size = ARROW_PIXEL
+        for colour, grow in [(BLACK, 4), ((255, 90, 70), 0)]:       # a black outline first, then the red
+            for row in range(len(shape)):
+                for column in range(len(shape[row])):
+                    if shape[row][column] == "X":
+                        along = (column - 3) * size
+                        across = (row - 3) * size
+                        centre_x = x + direction_x * along + side_x * across
+                        centre_y = y + direction_y * along + side_y * across
+                        half = (size + grow) / 2 + 1
+                        draw_rect(self.canvas, colour, (round(centre_x - half), round(centre_y - half),
+                                                        round(half * 2), round(half * 2)))
+        label_y = y - 36
+        if label_y < HUD_HEIGHT + 16:
+            label_y = y + 36
+        draw_pixel_text(self.canvas, "START", 24, WHITE, (min(max(x, 45), WIDTH - 45), label_y))
 
-    # ----- "vs AI", sending monsters, and the box for a chosen tower (upgrades and Sell) -----
     def check_winner(self):
         """In "vs AI": whoever's health reaches 0 first loses. If both last all the waves, the one with more
         health left wins (the same health = a draw)."""
@@ -4917,7 +5144,10 @@ class Game:
             draw_pixel_text(self.canvas, "x2", 22, (255, 240, 120), (470, 14))
 
         draw_pixel_text(self.canvas, self.get_wave_text(), 32, WHITE, (575, 25))
-        draw_pixel_text(self.canvas, self.selected_difficulty, 28, (200, 200, 230), (715, 25))
+        difficulty_words = self.selected_difficulty
+        if self.tutorial is not None:
+            difficulty_words = "Tutorial"           # (change 196: it used to say Easy)
+        draw_pixel_text(self.canvas, difficulty_words, 28, (200, 200, 230), (715, 25))
         # Achievements unlocked
         trophy = resize_picture(self.trophy_icon, (24, 24))
         self.canvas.blit(trophy, trophy.get_rect(center=(810, 25)))
