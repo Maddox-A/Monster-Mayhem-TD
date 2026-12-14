@@ -62,21 +62,24 @@ START_PORTAL_SIZE = (48, 70)
 EXIT_PORTAL_SIZE = (48, 66)
 PATH_STONES = 56                # how wide the stones are (the monsters walk in the middle 44 pixels)
 
-# The two stone circles: centre x, centre y, radius across, radius up/down
-RING_RIGHT = (936, 572, 122, 92)
-RING_LEFT = (306, 258, 126, 90)
-RING_RIGHT_JOIN = 224           # where the path joins each circle (degrees: 0 = right, 90 = bottom)
-RING_LEFT_JOIN = 76
-
-# The path is three pieces joined by the two circles (the points are smoothed into curves):
-# 1. start portal -> over the river (bridge 1) -> down to the right circle
-#    (change 195: it crosses the river in a straight line, from (812, 262) to (859, 364), so the bridge is straight)
-PIECE_1 = [START_PORTAL, (710, 190), (738, 222), (778, 244), (812, 262), (826, 289), (838, 314), (850, 339),
-           (859, 364), (861, 395), (858, 440)]
-# 2. from the right circle -> left over the river (bridge 2) -> the left circle
-PIECE_2 = [(800, 478), (725, 458), (655, 443), (600, 428), (540, 406), (470, 378), (405, 354)]
-# 3. from the left circle -> down to the exit portal
-PIECE_3 = [(292, 378), (240, 415), (172, 458), (100, 500), (50, 533), EXIT_PORTAL]
+# Change 199: the path crosses over itself in an X as it goes into and out of each loop (like the loops in the
+# drawing this map came from). Before, both arms met the circle at one point, and the stones there broke up into a
+# jumble. Now the whole route is ONE smooth curve through these points.
+RIGHT_CROSS = (857, 470)        # where the path crosses itself by the right loop
+LEFT_CROSS = (312, 388)         # and by the left loop
+ROUTE = [START_PORTAL, (710, 190), (738, 222), (778, 244),
+         # over the river (bridge 1) in a straight line, from (812, 262) to (859, 364), so the bridge is straight
+         (812, 262), (826, 289), (838, 314), (850, 339), (859, 364), (861, 395), (858, 440),
+         # the right loop: down its left side, along the bottom, up the right side and back along the top
+         RIGHT_CROSS, (853, 520), (852, 580), (876, 640), (955, 664), (1034, 640), (1062, 578), (1034, 515),
+         (955, 490), (896, 482), RIGHT_CROSS,
+         # left, over the river (bridge 2)
+         (800, 464), (725, 456), (655, 443), (600, 428), (540, 406), (470, 390), (390, 390),
+         # the left loop: up its left side, over the top, down the right side
+         LEFT_CROSS, (245, 362), (196, 300), (183, 232), (215, 170), (295, 142), (375, 170), (407, 232),
+         (396, 298), (362, 350), LEFT_CROSS,
+         # down to the exit portal
+         (250, 422), (172, 458), (100, 500), (50, 533), EXIT_PORTAL]
 
 # The acid river: its middle line from the right edge to the bottom-left corner, and how wide it is
 RIVER = [(1320, 298), (1200, 304), (1090, 310), (990, 316), (905, 320), (840, 326), (780, 341), (720, 364),
@@ -86,9 +89,10 @@ RIVER_WIDTH = 58
 BRIDGE_WIDTH = 64               # across the path (a bit wider than the stones, like Map 3's bridges)
 BRIDGE_OVERHANG = 4             # change 195: each bridge reaches this far onto dry land past the river's muddy bank
 SLAB_LENGTH = 40                # how long each stone slab is along the path
-# Change 195: where the path joins a circle, the stones are laid as ONE piece of paving (each bit of stone belongs
-# to the nearest path, and the corners between them are rounded off), so the joins don't look broken
-JUNCTION_RADIUS = 105           # how far round each join this is done (screen pixels)
+# Where the path crosses itself, the slabs of the first way through carry straight over (the second one stops at
+# their edges), and the inside corners are rounded off, so the crossing looks like one piece of paving
+JUNCTION_RADIUS = 80            # how far round each crossing this is done (screen pixels)
+ON_TOP_DISTANCE = 75            # change 199: how much of the first path over a crossing is laid on top
 JUNCTION_ROUNDING = 3           # how much the inside corners are rounded (pixels of the small drawing)
 
 
@@ -140,21 +144,6 @@ def resample(points, spacing):
     return result
 
 
-def ring_point(ring, degrees):
-    cx, cy, rx, ry = ring
-    angle = math.radians(degrees)
-    return (cx + rx * math.cos(angle), cy + ry * math.sin(angle))
-
-
-def ring_arc(ring, start, end, step):
-    """Points round a circle from 'start' to 'end' degrees (end can be less than start: then it goes backwards)."""
-    points = []
-    count = int(abs(end - start) / step)
-    for i in range(count + 1):
-        points.append(ring_point(ring, start + (end - start) * i / count))
-    return points
-
-
 def to_low(point):
     """Screen pixels -> the small drawing (384 x 256)."""
     return (point[0] * SCALE_X, point[1] * SCALE_Y)
@@ -178,16 +167,7 @@ def direction_at(line, index):
 # ---------------------------------------------------------------------------------------------------------------
 # 1. The shapes: the monsters' route, the path pieces (for drawing) and the river
 # ---------------------------------------------------------------------------------------------------------------
-right_join = ring_point(RING_RIGHT, RING_RIGHT_JOIN)
-left_join = ring_point(RING_LEFT, RING_LEFT_JOIN)
-piece_1 = resample(catmull_rom(PIECE_1 + [right_join], 20), 2)
-piece_2 = resample(catmull_rom([right_join] + PIECE_2 + [left_join], 20), 2)
-piece_3 = resample(catmull_rom([left_join] + PIECE_3, 20), 2)
-# Right circle: anticlockwise all the way round (down its left side first). Left circle: clockwise (along the bottom)
-loop_right = ring_arc(RING_RIGHT, RING_RIGHT_JOIN, RING_RIGHT_JOIN - 360, 1)
-loop_left = ring_arc(RING_LEFT, RING_LEFT_JOIN, RING_LEFT_JOIN + 360, 1)
-route = piece_1 + loop_right[1:] + piece_2[1:] + loop_left[1:] + piece_3[1:]
-route = resample(route, 2)
+route = resample(catmull_rom(ROUTE, 20), 2)
 
 waypoints = []
 for (x, y) in resample(route, 25):
@@ -306,7 +286,7 @@ def line_mask(line, width):
     return pygame.mask.from_surface(drawing)
 
 
-path_line = piece_1 + piece_2 + piece_3 + loop_right + loop_left
+path_line = route
 path_mask = line_mask(path_line, PATH_STONES)
 soil_mask = line_mask(path_line, PATH_STONES + 14)
 
@@ -389,14 +369,7 @@ def split_at_river(piece):
     return land_parts, bridge_parts
 
 
-land_parts = []
-bridge_parts = []
-for piece in [piece_1, piece_2, piece_3]:
-    land, crossings = split_at_river(piece)
-    for part in land:
-        land_parts.append(part)
-    for part in crossings:
-        bridge_parts.append(part)
+land_parts, bridge_parts = split_at_river(route)
 
 # The middle, direction and length of each bridge (used to keep the acid bubbles away from the bridges)
 bridges = []
@@ -502,15 +475,17 @@ for count in range(420):
 stone_lines = []
 
 
-def add_stone_line(parts, split_chance, closed):
-    """Adds one line of stones. parts: a list of (point, direction) pairs. The line is cut into slabs about
-    SLAB_LENGTH long, and some of them are split into two half slabs side by side (split_chance). closed: True for
-    a circle (it has no ends). Every slab (and half slab) gets its own number, so it can be shaded on its own."""
+def add_stone_line(parts):
+    """Adds one stretch of stones. parts: a list of (point, direction) pairs. It is cut into slabs about SLAB_LENGTH
+    long. Every slab gets its own number, so it can be shaded on its own. "on_top" says which points are on the
+    first way over a crossing: their stones win over the stones of the path that crosses them later."""
     points = []
     directions = []
+    on_top = []
     for (point, direction) in parts:
         points.append(point)
         directions.append(direction)
+        on_top.append(False)
     lengths = [0.0]
     for i in range(1, len(points)):
         step = math.hypot(points[i][0] - points[i - 1][0], points[i][1] - points[i - 1][1])
@@ -518,13 +493,13 @@ def add_stone_line(parts, split_chance, closed):
     count = max(1, int(round(lengths[-1] / SLAB_LENGTH)))
     split = []
     for slab in range(count):
-        split.append(random.random() < split_chance)
+        split.append(False)
     first_number = 1
     if len(stone_lines) > 0:
         last = stone_lines[-1]
         first_number = last["first_number"] + last["count"] * 2
     stone_lines.append({"points": points, "directions": directions, "lengths": lengths, "count": count,
-                        "split": split, "first_number": first_number, "closed": closed})
+                        "split": split, "first_number": first_number, "on_top": on_top})
 
 
 def slab_number(line, index, across):
@@ -538,14 +513,21 @@ def slab_number(line, index, across):
 
 
 for part in land_parts:
-    add_stone_line(part, 0.0, False)
-for ring in [RING_RIGHT, RING_LEFT]:
-    circle = ring_arc(ring, 0, 360, 1)
-    circle_directions = directions_of(circle)
-    circle_parts = []
-    for i in range(len(circle)):
-        circle_parts.append((circle[i], circle_directions[i]))
-    add_stone_line(circle_parts, 0.3, True)
+    add_stone_line(part)
+
+# Mark the FIRST way through each crossing as being on top
+for (cx, cy) in [RIGHT_CROSS, LEFT_CROSS]:
+    found = False
+    for line in stone_lines:
+        for i in range(len(line["points"])):
+            near = math.hypot(line["points"][i][0] - cx, line["points"][i][1] - cy) <= ON_TOP_DISTANCE
+            if near:
+                line["on_top"][i] = True
+                found = True
+            elif found:
+                break                                   # gone past the crossing: stop at the first way through
+        if found:
+            break
 
 # Every point of every stone line goes in a "bucket" (a square of the screen), so finding the nearest line to a
 # pixel only has to look at the points in the buckets around it (much quicker than looking at every point)
@@ -561,15 +543,14 @@ for line_number in range(len(stone_lines)):
 
 
 def nearest_slab(sx, sy, any_distance):
-    """The number of the slab at a screen point, or 0 if it isn't on the stones. A point on a circle's stones
-    always belongs to the circle (so where a path joins a circle, the path's stones stop neatly at the edge of the
-    circle, like a road joining a roundabout); anywhere else it belongs to the nearest path.
+    """The number of the slab at a screen point, or 0 if it isn't on the stones. A point on the stones of the way
+    that is on top of a crossing belongs to that; anywhere else it belongs to the nearest bit of path.
     any_distance: True to give the nearest slab even if the point is a little way off the stones (for the rounded
     corners)."""
-    best_circle = None
-    best_circle_distance = 0
-    best_path = None
-    best_path_distance = 0
+    best_top = None
+    best_top_distance = 0
+    best = None
+    best_distance = 0
     bx = int(sx // BUCKET)
     by = int(sy // BUCKET)
     for kx in range(bx - 3, bx + 4):
@@ -582,27 +563,22 @@ def nearest_slab(sx, sy, any_distance):
                 ux, uy = line["directions"][i]
                 along = (sx - px) * ux + (sy - py) * uy
                 across = -(sx - px) * uy + (sy - py) * ux
-                if not line["closed"]:
-                    if i == 0 and along < 0:
-                        continue                                # past the start of the line (cut straight across)
-                    if i == len(line["points"]) - 1 and along > 0:
-                        continue                                # past its end (e.g. where a bridge starts)
+                if i == 0 and along < 0:
+                    continue                                # past the start of the line (cut straight across)
+                if i == len(line["points"]) - 1 and along > 0:
+                    continue                                # past its end (e.g. where a bridge starts)
                 if not any_distance and abs(across) > PATH_STONES / 2:
-                    continue                                    # not on this line's stones
+                    continue                                # not on this line's stones
                 distance = math.hypot(sx - px, sy - py)
-                if line["closed"]:
-                    if best_circle is None or distance < best_circle_distance:
-                        best_circle = (line_number, i, across)
-                        best_circle_distance = distance
-                else:
-                    if best_path is None or distance < best_path_distance:
-                        best_path = (line_number, i, across)
-                        best_path_distance = distance
-    best = best_path
-    if best_circle is not None and best_circle_distance <= PATH_STONES / 2:
-        best = best_circle                                      # on a circle's stones
-    elif best is None or (best_circle is not None and best_circle_distance < best_path_distance):
-        best = best_circle
+                if line["on_top"][i] and abs(along) <= 3 and abs(across) <= PATH_STONES / 2:
+                    if best_top is None or distance < best_top_distance:
+                        best_top = (line_number, i, across)
+                        best_top_distance = distance
+                if best is None or distance < best_distance:
+                    best = (line_number, i, across)
+                    best_distance = distance
+    if best_top is not None:
+        best = best_top
     if best is None:
         return 0
     line_number, i, across = best
@@ -621,10 +597,10 @@ for x in range(LOW_W):
         column.append(number)
     slab_grid.append(column)
 
-# Round off the inside corners where a path joins a circle: a pixel is filled in if every pixel within
+# Round off the inside corners where the path crosses itself: a pixel is filled in if every pixel within
 # JUNCTION_ROUNDING of it is near stone (this is called "closing" a shape - it fills in narrow gaps and sharp
 # inside corners, but doesn't change the outside of a curve)
-joins = [right_join, left_join]
+joins = [RIGHT_CROSS, LEFT_CROSS]
 r = JUNCTION_ROUNDING
 for (jx, jy) in joins:
     left, top = to_low((jx - JUNCTION_RADIUS, jy - JUNCTION_RADIUS))
