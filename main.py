@@ -2262,6 +2262,9 @@ class Tutorial:
                 panel = game.get_panel_rect()
                 if panel is not None:
                     regions.append(("rect", game.get_upgrade_button(panel, 0)))
+                elif self.tower is not None:
+                    # the box was closed (right click): the tower is highlighted so it can be opened again
+                    regions.append(("circle", self.tower.x, self.tower.y - 8, 40))
         return regions
 
     def in_region(self, region, pos):
@@ -5090,6 +5093,7 @@ class Game:
         for number in range(len(self.toasts)):
             self.toasts[number].draw(self.canvas, number, toast_right)
         self.draw_help_card()
+        self.draw_cancel_hint()
         if self.paused and not self.is_finished():
             self.canvas.blit(self.dark_shade, (0, 0))
             draw_pixel_text(self.canvas, "PAUSED", 90, WHITE, (WIDTH // 2, HEIGHT // 2 - 30))
@@ -6185,6 +6189,25 @@ class Game:
             text = "x" + str(self.combo) + " COMBO"
             colour = YELLOW
         draw_pixel_text(self.canvas, text, size, colour, (WIDTH // 2 - 90, HEIGHT - 120))
+
+    def draw_cancel_hint(self):
+        """Change 206: whenever something is being held or is selected, says that a right click lets go of it."""
+        if self.is_finished() or self.watching_ai:
+            return
+        if self.dragging is not None:
+            words = "Click to place  -  RIGHT CLICK to cancel"
+        elif self.selected is not None:
+            words = "RIGHT CLICK to deselect"
+        else:
+            return                      # (the meteor writes its own "right click cancels" message)
+        middle = WIDTH // 2
+        if self.menu_open:
+            middle = (WIDTH - MENU_WIDTH) // 2
+        text = make_pixel_text(words, 30, YELLOW)
+        box = pygame.Rect(0, 0, text.get_width() + 36, 40)
+        box.center = (middle, HEIGHT - 120)         # just above the next-wave panel
+        draw_pixel_panel(self.canvas, box, (22, 16, 40, 235))
+        self.canvas.blit(text, text.get_rect(center=box.center))
 
     def draw_help_card(self):
         """A short reminder at the start of a game that H shows the controls (change 200)."""
