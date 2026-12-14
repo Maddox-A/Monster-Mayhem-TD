@@ -3407,6 +3407,14 @@ class Game:
         # ground colours - it always counts as ground, so towers can be built right up against the path
         side_ring = self.make_path_mask(PATH_WIDTH + PATH_SIDE_RING * 2)
         self.ground_mask.draw(side_ring, (0, 0))
+        # Change 195: small things on the ground (bones, gravestones, little rocks - anything smaller than a Standard
+        # tower) don't stop a tower being built on top of them. Their colours aren't ground colours, so each map can
+        # have a picture of where they are ("Map N small.png"), and that counts as ground too. (Big things are in
+        # "Map N blocked.png" below. Both pictures are made by the scripts in the tools folder.)
+        small_file = os.path.join(EFFECTS_DIR, "Map " + str(self.selected_map + 1) + " small.png")
+        if os.path.exists(small_file):
+            small_things = load_image(small_file, (WIDTH, HEIGHT), make_sharp=False)
+            self.ground_mask.draw(pygame.mask.from_surface(small_things), (0, 0))
         # Towers can't go on (or right next to) the path...
         self.ground_mask.erase(self.make_path_mask(PATH_WIDTH + PATH_CLEARANCE * 2), (0, 0))
         # ...in the water (uses the same water shapes as the flowing water in main.py). The shape is

@@ -145,7 +145,7 @@ POND_SPOTS = {
     2: [(1044, 616), (1000, 650), (948, 599), (872, 532), (636, 422), (576, 395),
         (472, 375), (412, 358), (348, 328), (260, 298), (192, 298)],
     # The tutorial map (change 188): along its acid river, away from the bridges (made by tools/make_tutorial_map.py)
-    3: [(1008, 314), (942, 318), (788, 338), (726, 361), (546, 488), (493, 527),
+    3: [(1008, 314), (942, 318), (771, 343), (715, 365), (546, 488), (493, 527),
         (434, 556), (373, 581), (311, 604), (248, 624), (185, 642), (121, 658)],
 }
 
@@ -233,25 +233,28 @@ MAP_PATHS = {
     # The tutorial map (change 188), from Maddox's picture flipped left-to-right: top portal -> bridge over the acid
     # -> all the way round the right circle -> left over the second bridge -> all the way round the left circle
     # -> down to the exit portal on the left. Made by tools/make_tutorial_map.py (points every 25 pixels).
+    # (change 195: the start portal moved up from (705, 212) to (705, 150), and the path crosses the river in a
+    #  straight line, so the first bridge is straight)
     3: [
-        (705, 212), (727, 224), (749, 236), (771, 247), (794, 258), (815, 271),
-        (835, 286), (852, 305), (861, 328), (862, 353), (861, 378), (860, 403),
-        (859, 428), (857, 452), (853, 477), (849, 502), (835, 521), (821, 542),
-        (814, 566), (817, 591), (827, 613), (843, 632), (864, 646), (887, 656),
-        (911, 662), (936, 664), (961, 662), (985, 656), (1008, 646), (1028, 632),
-        (1045, 613), (1055, 591), (1058, 566), (1051, 542), (1038, 521), (1019, 505),
-        (997, 492), (974, 484), (949, 481), (924, 480), (899, 484), (876, 492),
-        (854, 504), (833, 497), (812, 484), (789, 474), (765, 467), (741, 462),
-        (716, 456), (692, 451), (667, 446), (643, 440), (619, 434), (595, 426),
-        (571, 418), (548, 409), (525, 400), (502, 391), (478, 381), (455, 372),
-        (432, 363), (408, 355), (384, 350), (359, 347), (334, 346), (309, 348),
-        (284, 347), (260, 342), (236, 333), (215, 320), (197, 303), (184, 281),
-        (180, 257), (185, 233), (198, 211), (217, 195), (238, 182), (262, 174),
-        (286, 169), (311, 168), (336, 171), (360, 177), (383, 187), (404, 201),
-        (420, 220), (430, 243), (431, 267), (423, 291), (408, 311), (388, 326),
-        (366, 337), (342, 344), (321, 357), (301, 372), (281, 386), (260, 401),
-        (240, 415), (219, 429), (198, 442), (176, 455), (155, 468), (133, 481),
-        (112, 493), (90, 506), (69, 520), (49, 534), (26, 548),
+        (705, 150), (706, 175), (715, 198), (732, 217), (752, 231), (774, 242),
+        (797, 253), (817, 268), (827, 290), (837, 313), (848, 335), (858, 359),
+        (861, 383), (861, 408), (859, 433), (856, 458), (852, 483), (848, 508),
+        (831, 525), (819, 547), (814, 571), (818, 596), (830, 618), (848, 636),
+        (869, 649), (892, 658), (917, 663), (942, 664), (966, 661), (990, 654),
+        (1013, 643), (1033, 628), (1048, 609), (1057, 585), (1057, 560), (1049, 537),
+        (1034, 517), (1014, 501), (992, 490), (968, 483), (943, 480), (918, 481),
+        (894, 486), (870, 494), (849, 507), (828, 494), (807, 481), (784, 472),
+        (759, 466), (735, 460), (711, 455), (686, 450), (662, 445), (637, 439),
+        (613, 432), (590, 425), (566, 416), (543, 407), (519, 398), (496, 388),
+        (473, 379), (450, 370), (427, 361), (403, 353), (378, 349), (353, 347),
+        (328, 347), (303, 348), (279, 346), (254, 340), (231, 330), (210, 317),
+        (193, 298), (183, 276), (180, 251), (188, 227), (202, 207), (221, 191),
+        (243, 180), (267, 172), (292, 169), (317, 168), (342, 172), (366, 179),
+        (388, 190), (408, 205), (423, 225), (431, 248), (430, 273), (420, 296),
+        (404, 315), (384, 329), (361, 339), (337, 345), (316, 360), (296, 375),
+        (276, 390), (256, 404), (235, 418), (214, 432), (193, 445), (172, 458),
+        (150, 471), (128, 483), (107, 496), (86, 509), (65, 523), (44, 537),
+        (26, 548),
     ],
 }
 PATH_SMOOTHING = 3             # how many times the corners of each path are rounded off (0 = sharp corners)
@@ -420,7 +423,8 @@ PORTALS = {
     0: [(24, 536, 48, 66, "out"), (129, 689, 84, 29, "in")],        # Night Meadow: left -> bottom
     1: [(25, 243, 45, 76, "out"), (593, 688, 88, 31, "in")],        # Dusty Dunes: left -> bottom
     2: [(278, 148, 59, 62, "out"), (36, 397, 67, 74, "in")],      # Frozen Falls: top -> right
-    3: [(705, 212, 60, 60, "out"), (26, 548, 48, 66, "in")],        # The tutorial map: top -> bottom left
+    3: [(705, 150, 48, 70, "out"), (26, 548, 48, 66, "in")],        # The tutorial map: top -> bottom left
+    #   (change 195: the start portal moved up from y 212, and is a tall oval now, not a circle)
 }
 PORTAL_SPARKS = 12              # sparks swirling round each portal
 PORTAL_GLOW_COLOUR = (90, 255, 90)
@@ -658,18 +662,18 @@ BARRIER_FLAT_SCALE = 1.3        # the flat barrier picture (up/down paths) is dr
 # can be from it and still count)
 GROUND_TOLERANCE = (22, 22, 22, 255)
 GROUND_COLOURS = {
-    0: [((84, 96, 36), GROUND_TOLERANCE), ((60, 72, 24), GROUND_TOLERANCE),          # Night Meadow: grass
-        ((60, 60, 24), GROUND_TOLERANCE), ((48, 60, 24), GROUND_TOLERANCE),          #   (darker grass)
-        ((72, 72, 24), GROUND_TOLERANCE), ((96, 108, 36), GROUND_TOLERANCE),
-        ((100, 120, 54), GROUND_TOLERANCE)],                                         #   (lighter grass)
-    1: [((144, 108, 60), GROUND_TOLERANCE), ((132, 96, 60), GROUND_TOLERANCE),       # Dusty Dunes: sand
-        ((156, 120, 72), GROUND_TOLERANCE), ((120, 84, 48), GROUND_TOLERANCE),       #   (darker sand by the path)
-        ((168, 120, 72), GROUND_TOLERANCE), ((168, 132, 72), GROUND_TOLERANCE),
-        ((178, 135, 80), GROUND_TOLERANCE)],                                         #   (lighter sand)
-    2: [((96, 108, 144), GROUND_TOLERANCE), ((84, 96, 120), GROUND_TOLERANCE),       # Frozen Falls: snow
-        ((96, 108, 132), GROUND_TOLERANCE), ((72, 84, 108), GROUND_TOLERANCE),       #   (snow in the shade)
-        ((108, 120, 156), GROUND_TOLERANCE), ((120, 132, 156), GROUND_TOLERANCE),
-        ((138, 146, 168), GROUND_TOLERANCE)],                                        #   (lighter snow)
+    0: [((66, 78, 30), GROUND_TOLERANCE), ((54, 66, 30), GROUND_TOLERANCE),          # Night Meadow: grass
+        ((42, 54, 30), GROUND_TOLERANCE), ((54, 54, 30), GROUND_TOLERANCE),          #   (change 195: measured
+        ((30, 42, 30), GROUND_TOLERANCE), ((42, 42, 30), GROUND_TOLERANCE),          #   from the redrawn map)
+        ((78, 90, 30), GROUND_TOLERANCE), ((66, 66, 30), GROUND_TOLERANCE)],
+    1: [((126, 90, 54), GROUND_TOLERANCE), ((138, 102, 54), GROUND_TOLERANCE),      # Dusty Dunes: sand
+        ((150, 114, 66), GROUND_TOLERANCE), ((114, 78, 42), GROUND_TOLERANCE),       #   (change 195: measured
+        ((138, 90, 54), GROUND_TOLERANCE), ((126, 90, 42), GROUND_TOLERANCE),        #   from the redrawn map)
+        ((162, 126, 66), GROUND_TOLERANCE)],
+    2: [((78, 90, 126), GROUND_TOLERANCE), ((90, 102, 138), GROUND_TOLERANCE),      # Frozen Falls: snow
+        ((66, 78, 114), GROUND_TOLERANCE), ((102, 114, 150), GROUND_TOLERANCE),      #   (change 195: measured
+        ((78, 90, 114), GROUND_TOLERANCE), ((90, 102, 126), GROUND_TOLERANCE),       #   from the redrawn map)
+        ((78, 78, 114), GROUND_TOLERANCE), ((102, 114, 138), GROUND_TOLERANCE)],
     3: [((48, 48, 24), GROUND_TOLERANCE), ((60, 60, 36), GROUND_TOLERANCE),         # The tutorial map: dead grass
         ((72, 72, 36), GROUND_TOLERANCE), ((60, 48, 36), GROUND_TOLERANCE)],         #   (and bare earth)
 }
