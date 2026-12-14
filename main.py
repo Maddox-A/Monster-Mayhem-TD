@@ -3001,7 +3001,7 @@ class Game:
     def handle_key(self, key):
         """A key press during the game. Returns True if the key did something.
         Space = start the wave, F = fast forward, H = controls, D = damage numbers on/off, T = what the chosen
-        tower aims at, R = turn the barrier, Q W E = hero powers, 1-8 = pick up a defence."""
+        tower aims at, Q W E = hero powers, 1-8 = pick up a defence."""
         if key == pygame.K_f:
             self.next_speed()
             return True
