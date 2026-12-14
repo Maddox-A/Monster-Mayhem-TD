@@ -1602,15 +1602,12 @@ class Board:
         return int(thing.spent * SELL_RATE)
 
     def sell(self, thing):
-        """Sells one of this side's defences (tower, spikes or barrier): it is removed and SELL_RATE of what
-        was spent on it comes back as crystals. Returns the crystals given back (0 if it isn't on this side)."""
+        """Sells one of this side's towers: it is removed and SELL_RATE of what was spent on it comes back as
+        crystals. Spikes and barriers can't be sold (change 204). Returns the crystals given back (0 if it isn't
+        a tower on this side)."""
         price = self.get_sell_price(thing)
         if thing in self.towers:
             self.towers.remove(thing)
-        elif thing in self.spikes:
-            self.spikes.remove(thing)
-        elif thing in self.barriers:
-            self.barriers.remove(thing)
         else:
             return 0
         self.crystals = self.crystals + price
@@ -4716,7 +4713,7 @@ class Game:
         if thing in self.player.towers:
             height = 300
         elif thing in self.player.spikes or thing in self.player.barriers:
-            height = 150                            # (room for 2 lines - change 163)
+            height = 100                            # (2 lines and no Sell button - change 204)
         else:
             return None
         width = 340                                 # (wider for change 142: room for the tier boxes)
@@ -4746,7 +4743,7 @@ class Game:
         return pygame.Rect(panel.x + 10, panel.bottom - 52, panel.width - 20, 42)
 
     def click_panel(self, panel, pos):
-        """A click inside the box: buy an upgrade, or sell (which closes the box). Clicks anywhere else in the
+        """A click inside a tower's box: buy an upgrade, or sell (which closes the box). Clicks anywhere else in the
         box do nothing (so the box doesn't close)."""
         thing = self.selected
         if thing in self.player.towers and thing.kind in TOWER_UPGRADES:
@@ -4761,7 +4758,7 @@ class Game:
                     else:
                         self.play_sound("nope")
                     return
-        if self.get_sell_button(panel).collidepoint(pos):
+        if thing in self.player.towers and self.get_sell_button(panel).collidepoint(pos):
             gained = self.player.sell(thing)
             self.selected = None
             self.player.burst(thing.x, thing.y, [(170, 150, 120), YELLOW], 20, 4, 5, 25, 0.15)
@@ -4778,7 +4775,7 @@ class Game:
         return thing.kind + " Tower"
 
     def draw_selected_info(self):
-        """The box with the stats, the upgrades and Sell (and, for spikes and barriers, their uses / health)."""
+        """A tower's box: its stats, upgrades and Sell. For spikes and barriers: just their uses / health."""
         panel = self.get_panel_rect()
         if panel is None:
             return
@@ -4862,7 +4859,9 @@ class Game:
                         draw_rect(self.canvas, (80, 80, 80), box, border_radius=4)
                         draw_rect(self.canvas, (130, 130, 130), box, 2, border_radius=4)
 
-        # Sell: gives back SELL_RATE of everything spent on it
+        # Sell (towers only): gives back SELL_RATE of everything spent on it
+        if thing not in self.player.towers:
+            return
         button = self.get_sell_button(panel)
         if button.collidepoint(mouse):
             draw_rect(self.canvas, (220, 70, 70), button, border_radius=8)
