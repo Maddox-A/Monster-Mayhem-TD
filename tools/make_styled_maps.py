@@ -264,6 +264,7 @@ def distance_to_segment(px, py, ax, ay, bx, by):
 
 
 def brightness(colour):
+    """How bright a colour looks (green looks brightest, blue darkest)."""
     return colour[0] * 0.3 + colour[1] * 0.59 + colour[2] * 0.11
 
 
@@ -1092,7 +1093,10 @@ class StyledMap:
                     if self.water.get((x, y + dy)) == "waterfall":
                         close = True
                 if close and depth[(x, y)] >= 1 and random.random() < 0.6:
-                    self.low.set_at((x, y), ACID_FOAM if random.random() < 0.4 else ACID_LIGHT)
+                    colour = ACID_LIGHT
+                    if random.random() < 0.4:
+                        colour = ACID_FOAM
+                    self.low.set_at((x, y), colour)
         else:
             keys = list(self.water.keys())
             for count in range(len(keys) // 25):
@@ -1396,6 +1400,7 @@ class StyledMap:
         return (result[0], result[1], result[2])
 
     def slab(self, x, y):
+        """The number of the stone slab at a pixel of the small drawing (0 = not stone, or off the picture)."""
         if x < 0 or y < 0 or x >= LOW_W or y >= LOW_H:
             return 0
         return self.slab_grid[x][y]
@@ -1480,8 +1485,11 @@ class StyledMap:
                     ly = int(ly)
                     pygame.draw.rect(self.low, WOOD_LINE, (lx - 2, ly - 3, 5, 6))
                     pygame.draw.rect(self.low, WOOD_DARK, (lx - 1, ly - 2, 3, 4))
-                    self.low.set_at((lx - 1, ly - 2), self.things["S"] if self.number == 3 else WOOD_LIGHT)
-                    self.low.set_at((lx, ly - 2), self.things["S"] if self.number == 3 else WOOD_LIGHT)
+                    top_colour = WOOD_LIGHT
+                    if self.number == 3:
+                        top_colour = self.things["S"]           # snow on top of the posts
+                    self.low.set_at((lx - 1, ly - 2), top_colour)
+                    self.low.set_at((lx, ly - 2), top_colour)
             centre = points[len(points) // 2]
             print("   bridge at", (int(centre[0]), int(centre[1])), "length", int(total))
 

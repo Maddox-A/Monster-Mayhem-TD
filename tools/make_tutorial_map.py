@@ -718,6 +718,7 @@ for x in range(LOW_W):
 
 
 def slab_at(x, y):
+    """The number of the stone slab at a pixel of the small drawing (0 = not stone, or off the picture)."""
     if x < 0 or y < 0 or x >= LOW_W or y >= LOW_H:
         return 0
     return slab_grid[x][y]
