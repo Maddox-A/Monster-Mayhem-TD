@@ -701,6 +701,12 @@ SNIPER_CLICK_HEIGHT = 56
 
 
 # ---------- Game feel, hero powers, achievements and saving (change 131) ----------
+# Change 207: the announcement after the loading screen, and the Feedback box in Settings
+ANNOUNCEMENT_WAIT_SECONDS = 0       # how long before it can be skipped (the copy shared with friends uses 3)
+LONGEST_MESSAGE = 500               # the most characters in one feedback message
+FEEDBACK_ADDRESS_FILE = os.path.join(BASE_DIR, "feedback_address.txt")   # the Formspree form address is in here
+UNSENT_NAME = "feedback_not_sent.txt"       # messages that couldn't be sent are kept in this file
+
 SAVE_FILE = os.path.join(BASE_DIR, "save_data.json")      # achievements and best waves are saved here
 ART_PIXEL = 3                   # each "art pixel" of the little pixel-art icons is 3x3 screen pixels
 MAX_PARTICLES = 700             # never more than this many particles on one side (so it can't slow down)

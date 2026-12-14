@@ -11,3 +11,7 @@ assets/Sounds/
 
 # Working copies made by Claude Code agents
 .claude/
+
+# The feedback form address, and messages that could not be sent
+feedback_address.txt
+feedback_not_sent.txt

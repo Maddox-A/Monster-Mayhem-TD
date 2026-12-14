@@ -19,6 +19,7 @@ from settings import *
 from ai_rival import AIRival    # the computer player for "vs AI" mode
 from effects import *           # particles, floating writing, sounds, hero power buttons...
 from canvas import *            # change 192: the drawing layer - draws the game at the screen's full resolution
+from feedback import *          # change 207: the announcement and the Feedback box
 
 ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 
@@ -192,12 +193,17 @@ def get_monster_height(name):
     return round(GRUNT_HEIGHT * MONSTER_TYPES[name]["size"])
 
 
+mouse_hidden = False    # True while the announcement or feedback box covers the screen (change 207)
+
+
 def get_mouse_position():
     """Returns where the mouse is, in game coordinates (0-1280 across, 0-720 down).
     pygame.mouse.get_pos() only finds out where the mouse is after the mouse MOVES, so if the game
     opens with the mouse already resting on a button, the button wouldn't grow until you moved it.
     Instead, this asks the computer where the cursor is on the whole screen and converts that
     into a position in the game. Returns: (x, y)."""
+    if mouse_hidden:
+        return (-1000, -1000)       # so the buttons behind don't grow
     desktop_x, desktop_y = pygame.mouse.get_pos(desktop=True)
     window_x, window_y = pygame.display.get_window_position()
     # Change 192: the game is drawn at RENDER_SCALE (with black bars if the screen isn't 16:9), so the position in
@@ -2614,7 +2620,7 @@ class Game:
         # Settings panel: each button's text is the label shown next to it
         # (Game speed is not in here - it will be its own feature in the game itself)
         # The panel is just big enough for one column of options, so it looks neat
-        self.settings_rect = pygame.Rect(WIDTH // 2 - 200, HEIGHT // 2 - 200, 400, 400)
+        self.settings_rect = pygame.Rect(WIDTH // 2 - 200, HEIGHT // 2 - 200, 400, 472)
         column_x = self.settings_rect.x + 70
         top_y = self.settings_rect.y + 85
         gap = 72                        # distance from one option to the next
@@ -2645,6 +2651,12 @@ class Game:
                                             "Close", RED, image_path=os.path.join(titles, "close.png"))
         self.save_button = Button(WIDTH // 2 - 62, self.settings_rect.bottom - 80, 56, 56, "Save", GREEN,
                                   image_path=os.path.join(titles, "confirm.png"))
+        # Feedback (change 207): the 4th option in Settings, and the announcement that asks for it
+        self.feedback_button = pygame.Rect(column_x, top_y + gap * 3, 56, 56)
+        self.feedback = FeedbackBox()
+        grunt = self.monster_animations["Grunt"]["right"][0]
+        self.announcement = Announcement(pygame.transform.scale_by(grunt, 2))
+        self.announced = False          # it is shown once, when the loading screen has finished
 
         # Map select screen: pixel-art headings (drawn 4x bigger so they match the PLAY button)
         self.choose_map_heading = load_image(os.path.join(UI_DIR, "heading_choose_map.png"))
@@ -2794,6 +2806,14 @@ class Game:
             if event.type == pygame.QUIT:
                 self.quit()
 
+            # While the announcement or the feedback box is showing, nothing else gets the clicks and keys
+            if self.announcement.showing:
+                self.announcement.use_event(event)
+                continue
+            if self.feedback.showing:
+                self.feedback.use_event(event)
+                continue
+
             # While the tutorial question is open, only Yes and No work (change 178)
             if self.show_tutorial_popup:
                 if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and self.get_dont_show_rect().collidepoint(event.pos):
@@ -2871,6 +2891,9 @@ class Game:
                         self.music_on = True
                 elif self.help_button.is_clicked(event):
                     self.show_help = True
+                elif (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
+                        and self.feedback_button.collidepoint(event.pos)):
+                    self.feedback.open()
                 continue
 
             # Esc opens the "are you sure" pop-up (on a menu Yes closes the game, in a game Yes goes back
@@ -3672,6 +3695,11 @@ class Game:
         self.canvas.blit(self.old_screen, (0, 0))
 
     def update(self):
+        if not self.announced and self.state == "menu":     # the loading screen has just finished
+            self.announced = True
+            self.announcement.showing = True
+        if self.announcement.showing:
+            self.announcement.frames = self.announcement.frames + 1
         if self.screen_fade_left > 0:
             self.screen_fade_left = self.screen_fade_left - 1
         if self.state == "loading":
@@ -3834,6 +3862,8 @@ class Game:
 
     # ----- Drawing each screen -----
     def draw(self):
+        global mouse_hidden
+        mouse_hidden = self.announcement.showing or self.feedback.showing
         if self.state == "loading":
             self.draw_loading()
         elif self.state == "fading":
@@ -3872,6 +3902,12 @@ class Game:
         # The pop-up is drawn last so it appears on top of everything
         if self.show_quit_popup:
             self.draw_quit_popup()
+
+        # Change 207: the feedback box and the announcement go on top of everything else
+        if self.feedback.showing:
+            self.feedback.draw(self.canvas)
+        if self.announcement.showing:
+            self.announcement.draw(self.canvas)
 
     def get_title_x(self):
         """Works out where the logo is: slides in from the left, waits in the middle,
@@ -4528,6 +4564,8 @@ class Game:
             self.canvas.blit(label, (button.rect.right + 20, button.rect.centery - label.get_height() // 2),
                              line_up="left")
 
+        draw_feedback_button(self.canvas, self.feedback_button,
+                             can_hover and self.feedback_button.collidepoint(get_mouse_position()))
         self.close_settings_button.draw(self.canvas, can_hover=can_hover)
         self.save_button.draw(self.canvas, can_hover=can_hover)
         label = make_pixel_text(self.save_button.text, 40, WHITE)
