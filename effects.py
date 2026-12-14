@@ -209,6 +209,109 @@ def get_monster_colours(monster):
     return colours
 
 
+# ---------- The controls screen: a keyboard with a label for every control (change 200) ----------
+
+KEY_SIZE = 54                   # one key, in game pixels
+KEY_STEP = 68                   # from one key to the next (the gap between keys leaves room for the lines)
+KEYBOARD_LEFT = 273
+KEYBOARD_TOP = 222
+# The rows of keys: the letters on them, and how far in from the left the row starts (like a real keyboard)
+KEY_ROWS = [(["Esc", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0"], 0),
+            (["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"], 102),
+            (["A", "S", "D", "F", "G", "H", "J", "K", "L"], 119),
+            (["Z", "X", "C", "V", "B", "N", "M"], 153)]
+
+# One for every control: the keys it uses (the first and last), the text box, the words in it, and the corners
+# of the line that joins them. The lines run through the gaps between the keys, so they don't cross any letters
+CONTROL_NOTES = [
+    ("Esc", "Esc", (30, 100, 240, 68), ["Esc", "Menu / go back"], [(300, 222), (300, 134), (270, 134)]),
+    ("1", "8", (461, 100, 290, 68), ["1 to 8", "Pick a defence"], [(606, 216), (606, 168)]),
+    ("Q", "Q", (20, 284, 230, 68), ["Q", "Meteor Strike"], [(375, 317), (250, 317)]),
+    ("W", "W", (20, 204, 230, 68), ["W", "Frost Nova"], [(470, 290), (470, 283), (262, 283), (262, 238), (250, 238)]),
+    ("E", "E", (20, 364, 230, 68), ["E", "Bounty"], [(538, 344), (538, 351), (262, 351), (262, 398), (250, 398)]),
+    ("T", "T", (1058, 360, 204, 68), ["T", "Tower's target"], [(674, 344), (674, 351), (1044, 351), (1044, 394),
+                                                             (1058, 394)]),
+    ("P", "P", (1058, 282, 204, 68), ["P", "Pause"], [(1041, 317), (1058, 317)]),
+    ("D", "D", (20, 444, 230, 68), ["D", "Damage numbers"], [(555, 412), (555, 419), (262, 419), (262, 478),
+                                                           (250, 478)]),
+    ("F", "F", (230, 588, 250, 68), ["F", "Fast forward"], [(623, 412), (623, 487), (355, 487), (355, 588)]),
+    ("H", "H", (1058, 440, 204, 68), ["H", "This screen"], [(759, 412), (759, 419), (1044, 419), (1044, 474),
+                                                          (1058, 474)]),
+    ("Space", "Space", (505, 588, 280, 68), ["Space", "Start the next wave"], [(645, 548), (645, 588)])]
+
+
+class KeyboardHelp:
+    """The controls screen: a picture of a keyboard and a mouse. Every key that does something has a yellow box
+    round it, with a line to a text box that says what it does."""
+
+    def __init__(self):
+        # Where every key is, worked out once: self.keys["Q"] is the Rect of the Q key
+        self.keys = {}
+        for row in range(len(KEY_ROWS)):
+            letters, start = KEY_ROWS[row]
+            for number in range(len(letters)):
+                x = KEYBOARD_LEFT + start + number * KEY_STEP
+                y = KEYBOARD_TOP + row * KEY_STEP
+                self.keys[letters[number]] = pygame.Rect(x, y, KEY_SIZE, KEY_SIZE)
+        self.keys["Space"] = pygame.Rect(491, KEYBOARD_TOP + len(KEY_ROWS) * KEY_STEP, 340, KEY_SIZE)
+        # The keys that have a yellow box round them
+        self.used = []
+        for note in CONTROL_NOTES:
+            self.used.append(note[0])
+        for number in range(2, 9):
+            self.used.append(str(number))
+
+    def draw(self, surface):
+        fill_see_through(surface, (8, 5, 18, 235))
+        draw_pixel_text(surface, "CONTROLS", 64, YELLOW, (WIDTH // 2, 46))
+        for name in self.keys:
+            self.draw_key(surface, name, self.keys[name], name in self.used)
+        for first, last, box, words, corners in CONTROL_NOTES:
+            # One yellow box round the key (or round all the keys from the first to the last)
+            outline = self.keys[first].union(self.keys[last]).inflate(8, 8)
+            draw_rect(surface, YELLOW, outline, 3, border_radius=8)
+            self.draw_line_to_box(surface, corners)
+            self.draw_note(surface, pygame.Rect(box), words)
+        self.draw_mouse(surface)
+        draw_pixel_text(surface, "Press H or Esc to go back", 28, (190, 190, 225), (WIDTH // 2, 694))
+
+    def draw_key(self, surface, name, rect, used):
+        if used:
+            face = (92, 84, 130)
+            colour = WHITE
+        else:
+            face = (48, 44, 66)
+            colour = (130, 126, 150)
+        draw_rect(surface, (20, 16, 32), rect.move(0, 4), border_radius=8)     # the key's shadow
+        draw_rect(surface, face, rect, border_radius=8)
+        draw_pixel_text(surface, name, 30, colour, rect.center)
+
+    def draw_line_to_box(self, surface, corners):
+        for number in range(len(corners) - 1):
+            draw_line(surface, YELLOW, corners[number], corners[number + 1], 3)
+        draw_circle(surface, YELLOW, corners[0], 5)
+
+    def draw_note(self, surface, box, words):
+        """A text box: the key's name in yellow, with what it does underneath."""
+        draw_pixel_panel(surface, box, (28, 20, 48, 255))
+        draw_pixel_text(surface, words[0], 28, YELLOW, (box.centerx, box.y + 21))
+        draw_pixel_text(surface, words[1], 28, WHITE, (box.centerx, box.y + 47))
+
+    def draw_mouse(self, surface):
+        """A picture of a mouse, with a text box for each of its two buttons."""
+        body = pygame.Rect(958, 578, 64, 92)
+        draw_rect(surface, (92, 84, 130), body, border_radius=28)
+        draw_rect(surface, YELLOW, body, 3, border_radius=28)
+        draw_line(surface, YELLOW, (body.centerx, body.y), (body.centerx, body.y + 38), 3)
+        draw_line(surface, YELLOW, (body.x, body.y + 38), (body.right - 1, body.y + 38), 3)
+        left = pygame.Rect(806, 588, 130, 68)
+        right = pygame.Rect(1044, 588, 220, 68)
+        self.draw_line_to_box(surface, [(body.x + 16, 597), (left.right, 597)])
+        self.draw_line_to_box(surface, [(body.right - 16, 597), (right.x, 597)])
+        self.draw_note(surface, left, ["Left click", "Choose"])
+        self.draw_note(surface, right, ["Right click", "Cancel"])
+
+
 # ---------- Sound: 8-bit sound effects and music made by the code ----------
 
 class SoundBank:
@@ -831,7 +934,7 @@ class Ability:
             draw_rect(surface, (glow, glow, 60), self.rect, 2)
         if selected:
             draw_rect(surface, (255, 80, 60), self.rect.inflate(6, 6), 3)
-        draw_pixel_text(surface, self.key_name, 18, YELLOW, (self.rect.x + 10, self.rect.y + 10))
+        draw_pixel_text(surface, self.key_name, 22, YELLOW, (self.rect.x + 10, self.rect.y + 10))
         # One small square for each use: gold = still to use, dark = used
         dot_gap = 12
         first_x = self.rect.centerx - dot_gap * (ABILITY_MAX_USES - 1) // 2

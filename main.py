@@ -2317,6 +2317,8 @@ class Tutorial:
                 return False                    # (dropping the tower - can_place decides if it is allowed)
             game.play_sound("nope")
             return True
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_h:
+            return False                        # the controls screen can be opened at any time (change 200)
         if event.type == pygame.KEYDOWN:
             if self.is_info_step(step):
                 if event.key in [pygame.K_SPACE, pygame.K_RETURN]:
@@ -2403,7 +2405,7 @@ class Tutorial:
             y = y + 30
         if click_text:
             self.draw_continue(layer, (box.width // 2, box.height - 16))
-        draw_pixel_text(layer, "TUTORIAL", 18, (170, 170, 220), (50, 13))
+        draw_pixel_text(layer, "TUTORIAL", 20, (170, 170, 220), (50, 13))
         if can_fade:
             layer.set_alpha(self.get_box_alpha(box, len(lines)))
         screen.blit(layer, box.topleft)
@@ -2632,12 +2634,12 @@ class Game:
         self.music_off_button = Button(column_x, top_y + gap, 56, 56, "Music: Off", BLUE,
                                        image_path=os.path.join(titles, "music_off.png"))
 
-        # Help button, and a small "coming soon" panel that opens when it's clicked
+        # Help button, and the controls screen that opens when it's clicked (or when H is pressed)
         self.help_button = Button(column_x, top_y + gap * 2, 56, 56, "Help", BLUE,
                                   image_path=os.path.join(titles, "help.png"))
         self.show_help = False
-        self.help_rect = pygame.Rect(WIDTH // 2 - 210, HEIGHT // 2 - 110, 420, 220)
-        self.help_close_button = Button(self.help_rect.right - 58, self.help_rect.y + 12, 44, 44,
+        self.keyboard_help = KeyboardHelp()
+        self.help_close_button = Button(WIDTH - 62, 14, 44, 44,
                                         "Close", RED, image_path=os.path.join(titles, "close.png"))
         self.close_settings_button = Button(self.settings_rect.right - 58, self.settings_rect.y + 12, 44, 44,
                                             "Close", RED, image_path=os.path.join(titles, "close.png"))
@@ -2832,7 +2834,7 @@ class Game:
             if self.show_help:
                 if self.help_close_button.is_clicked(event):
                     self.show_help = False
-                elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
+                elif event.type == pygame.KEYDOWN and event.key in [pygame.K_ESCAPE, pygame.K_h]:
                     self.show_help = False
                 continue
 
@@ -3003,17 +3005,16 @@ class Game:
         if key == pygame.K_f:
             self.next_speed()
             return True
+        if key == pygame.K_h:
+            self.show_help = True               # the controls screen (change 200) - the game waits
+            self.help_timer = 0
+            self.dragging = None
+            return True
         if self.watching_ai:
             return False
         if key == pygame.K_SPACE:
             if self.can_start_wave():
                 self.start_wave()
-            return True
-        if key == pygame.K_h:
-            if self.help_timer > 0:
-                self.help_timer = 0
-            else:
-                self.help_timer = 60 * FPS
             return True
         if key == pygame.K_d:
             self.show_damage = not self.show_damage
@@ -3694,7 +3695,8 @@ class Game:
                 self.update_music()
                 return
             frozen = self.tutorial is not None and self.tutorial.alert      # (change 196: explaining the health)
-            if (not self.show_settings and not self.show_quit_popup and self.slot_popup is None and not frozen
+            if (not self.show_settings and not self.show_help and not self.show_quit_popup and self.slot_popup is None
+                    and not frozen
                     and not self.is_finished()):
                 # At 2x speed everything is updated twice each frame, at 4x four times, and so on
                 # (so the game runs faster but everything still moves exactly the same way)
@@ -4107,7 +4109,7 @@ class Game:
         title = name
         if name == "Mine":
             title = "Mine"
-        draw_pixel_text(self.canvas, title, 18, WHITE, (rect.centerx, rect.bottom - 18))
+        draw_pixel_text(self.canvas, title, 21, WHITE, (rect.centerx, rect.bottom - 18))
 
     def draw_store(self):
         """The Store (change 150): buy the Crystal Mine with coins, and choose your loadout - the 6 towers you
@@ -4130,7 +4132,7 @@ class Game:
         draw_pixel_text(self.canvas, item["title"], 32, WHITE, (card.centerx, card.y + 155))
         y = card.y + 192
         for line in item["lines"]:
-            draw_pixel_text(self.canvas, line, 20, (210, 210, 230), (card.centerx, y))
+            draw_pixel_text(self.canvas, line, 23, (210, 210, 230), (card.centerx, y))
             y = y + 26
         button = self.get_buy_button_rect()
         if "Mine" in self.save_data["owned"]:
@@ -4153,13 +4155,13 @@ class Game:
             slot = self.get_loadout_slot_rect(number)
             if number >= TOWER_SLOTS:
                 self.draw_store_card(slot, menu_order[number], (45, 45, 50, 235))      # fixed: darker
-                draw_pixel_text(self.canvas, "FIXED", 14, (200, 200, 200), (slot.centerx, slot.y + 12))
+                draw_pixel_text(self.canvas, "FIXED", 18, (200, 200, 200), (slot.centerx, slot.y + 12))
             else:
                 fill = (40, 50, 80, 235)
                 if self.store_picked is not None and slot.collidepoint(mouse):
                     fill = (70, 90, 140, 235)                                       # can drop it here
                 self.draw_store_card(slot, menu_order[number], fill)
-            draw_pixel_text(self.canvas, str(number + 1), 16, YELLOW, (slot.right - 10, slot.y + 12))
+            draw_pixel_text(self.canvas, str(number + 1), 20, YELLOW, (slot.right - 10, slot.y + 12))
 
         # Every tower the player has
         draw_pixel_text(self.canvas, "YOUR TOWERS", 30, WHITE, (830, 390))
@@ -4168,10 +4170,10 @@ class Game:
             card = self.get_owned_card_rect(number)
             self.draw_store_card(card, owned[number], (40, 50, 80, 235))
             if owned[number] in self.save_data["loadout"]:
-                draw_pixel_text(self.canvas, "IN", 14, GREEN, (card.x + 12, card.y + 12))
+                draw_pixel_text(self.canvas, "IN", 20, GREEN, (card.x + 12, card.y + 12))
             if owned[number] == self.store_picked:
                 draw_rect(self.canvas, YELLOW, card.inflate(6, 6), 3)
-        draw_pixel_text(self.canvas, "Click a tower, then a loadout slot to swap it in", 20, (210, 210, 230),
+        draw_pixel_text(self.canvas, "Click a tower, then a loadout slot to swap it in", 24, (210, 210, 230),
                         (830, 560))
         if self.store_message_timer > 0:
             self.store_message_timer = self.store_message_timer - 1
@@ -4535,13 +4537,8 @@ class Game:
             draw_text(self.canvas, "Game paused", 32, YELLOW, (WIDTH // 2, self.settings_rect.bottom + 30))
 
     def draw_help(self):
-        """A small panel on top of the settings. The real help will be added later."""
-        fill_see_through(self.canvas, (0, 0, 0, 120))       # darkens everything behind it
-        draw_rect(self.canvas, DARK_GREY, self.help_rect, border_radius=16)
-        draw_rect(self.canvas, WHITE, self.help_rect, 4, border_radius=16)
-        draw_text(self.canvas, "Help", 52, WHITE, (WIDTH // 2, self.help_rect.y + 40))
-        draw_text(self.canvas, "Coming soon!", 44, YELLOW, (WIDTH // 2, self.help_rect.y + 115))
-        draw_text(self.canvas, "Press X or Esc to go back", 26, (180, 180, 180), (WIDTH // 2, self.help_rect.y + 175))
+        """The controls screen (change 200): a keyboard with a label on every control."""
+        self.keyboard_help.draw(self.canvas)
         self.help_close_button.draw(self.canvas)
 
     def draw_map_select(self):
@@ -4817,7 +4814,7 @@ class Game:
             lines.append("Health " + str(thing.health) + " / " + str(BARRIER_HEALTH))
         y = panel.y + 44
         for line in lines:
-            text = make_pixel_text(line, 20, (220, 220, 220))          # (pixel writing - change 163)
+            text = make_pixel_text(line, 22, (220, 220, 220))          # (pixel writing - change 163)
             self.canvas.blit(text, text.get_rect(center=(panel.centerx, y + 10)))
             y = y + 22
 
@@ -4852,9 +4849,9 @@ class Game:
                 else:
                     price_text = make_pixel_text(str(upgrade["cost"]), 24, RED)
                 self.canvas.blit(price_text, (button.right - 10 - price_text.get_width(), button.y + 8), line_up="right")
-                description = make_pixel_text(upgrade["description"], 19, (200, 200, 200))
+                description = make_pixel_text(upgrade["description"], 21, (225, 200, 200))
                 if description.get_width() > button.width - 20:      # too long to fit: use smaller writing
-                    description = make_pixel_text(upgrade["description"], 17, (200, 200, 200))
+                    description = make_pixel_text(upgrade["description"], 19, (225, 200, 200))
                 self.canvas.blit(description, (button.x + 10, button.y + 38), line_up="left")
                 # The tier boxes
                 for box_tier in range(len(path)):
@@ -5560,7 +5557,7 @@ class Game:
         self.banner_frame = 0
         self.boss_warning = 0           # frames left of "A BOSS APPROACHES!"
         self.boss_defeated_timer = 0
-        self.help_timer = 8 * FPS       # the controls card shows for the first 8 seconds of a game
+        self.help_timer = 8 * FPS       # "Press H" shows for the first 8 seconds of a game
         self.heartbeat_timer = 0
         self.end_timer = 0              # frames since the game ended (for the results screen animation)
         self.result_saved = False
@@ -6002,7 +5999,7 @@ class Game:
         """Under the chosen tower: what it aims at, and that T changes it."""
         tower = self.selected
         if tower in self.player.towers and tower.stats["damage"] > 0:
-            draw_pixel_text(self.canvas, "Aims at: " + tower.target_mode + "  (T)", 18, WHITE, (tower.x, tower.y + 48))
+            draw_pixel_text(self.canvas, "Aims at: " + tower.target_mode + "  (T)", 22, WHITE, (tower.x, tower.y + 48))
 
     def draw_boss_bar(self, board):
         """While a Boss is on the map: a big health bar across the top, with a skull."""
@@ -6050,7 +6047,7 @@ class Game:
                 colour = YELLOW
             else:
                 colour = WHITE
-            draw_pixel_text(self.canvas, lines[number], 18, colour, (box.centerx, y))
+            draw_pixel_text(self.canvas, lines[number], 21, colour, (box.centerx, y))
             y = y + 24
 
     def draw_meteor_aim(self):
@@ -6128,7 +6125,7 @@ class Game:
             draw_pixel_text(layer, "Wave " + str(self.waves.wave_number) + ":  " + str(left) + words,
                             24, WHITE, box.center)
             return
-        draw_pixel_text(layer, "NEXT", 18, (200, 200, 230), (box.x + 30, box.y + 20))
+        draw_pixel_text(layer, "NEXT", 22, (200, 200, 230), (box.x + 30, box.y + 20))
         draw_pixel_text(layer, str(self.waves.wave_number + 1), 30, WHITE, (box.x + 30, box.y + 44))
         x = box.x + 72
         counts = self.get_next_wave_counts()
@@ -6137,7 +6134,7 @@ class Game:
         for name, count in counts:
             icon = self.preview_icons[name]
             layer.blit(icon, icon.get_rect(midbottom=(x + 22, box.y + 44)))
-            draw_pixel_text(layer, "x" + str(count), 18, WHITE, (x + 22, box.y + 54))
+            draw_pixel_text(layer, "x" + str(count), 22, WHITE, (x + 22, box.y + 54))
             x = x + 54
             if name == "Flyer":
                 has_flyers = True
@@ -6190,28 +6187,14 @@ class Game:
         draw_pixel_text(self.canvas, text, size, colour, (WIDTH // 2 - 90, HEIGHT - 120))
 
     def draw_help_card(self):
-        """The controls, shown at the start of a game (and when H is pressed)."""
+        """A short reminder at the start of a game that H shows the controls (change 200)."""
         if self.help_timer <= 0:
             return
-        rect = pygame.Rect(WIDTH // 2 - 290, 220, 580, 290)
         alpha = 255
         if self.help_timer < 30:
             alpha = int(255 * self.help_timer / 30)
-        panel = make_layer(self.canvas, (rect.width, rect.height))     # (sharp - change 192)
-        draw_pixel_panel(panel, pygame.Rect(0, 0, rect.width, rect.height), (18, 12, 30, 250))
-        draw_pixel_text(panel, "CONTROLS", 36, YELLOW, (rect.width // 2, 28))
-        lines = [("1 - 8", "Pick a defence, click to build"), ("Right click", "Cancel"),
-                 ("Space", "Start wave / call it early"), ("F", "Fast forward"),
-                 ("Q  W  E", "Meteor, Frost Nova, Bounty (3 each)"), ("T", "Change what a tower aims at"),
-                 ("P", "Pause"), ("D", "Damage numbers on/off"), ("H", "Show / hide this")]
-        y = 66
-        for keys, meaning in lines:
-            draw_pixel_text(panel, keys, 20, YELLOW, (110, y))
-            words = make_pixel_text(meaning, 20, WHITE)
-            panel.blit(words, words.get_rect(midleft=(200, y)), line_up="left")
-            y = y + 25
-        panel.set_alpha(alpha)
-        self.canvas.blit(panel, rect)
+        draw_pixel_text(self.canvas, "Press H to see the controls", 32, YELLOW,
+                        ((WIDTH - MENU_WIDTH) // 2, HUD_HEIGHT + 24), alpha)
 
     def get_stars(self):
         """0-3 stars: winning gets 1-3 depending on the health left; losing gets 0-2 depending on how far
@@ -6264,7 +6247,7 @@ class Game:
             self.draw_stat_bar(card.x + 14, card.y + 204, "SPD", details["speed"], 4, (120, 210, 255))
             y = card.y + 228
             for line in wrap_text(MONSTER_NOTES[name], 26):
-                text = make_pixel_text(line, 18, (220, 220, 230))     # (pixel writing - change 163)
+                text = make_pixel_text(line, 20, (220, 220, 230))     # (pixel writing - change 163)
                 self.canvas.blit(text, text.get_rect(center=(card.centerx, y)))
                 y = y + 15
             x = x + 206
@@ -6293,7 +6276,7 @@ class Game:
 
     def draw_stat_bar(self, x, y, label, value, most, colour):
         """A small labelled bar showing value out of most (used in the Almanac)."""
-        draw_pixel_text(self.canvas, label, 16, (200, 200, 220), (x + 16, y + 6))
+        draw_pixel_text(self.canvas, label, 20, (200, 200, 220), (x + 16, y + 6))
         draw_rect(self.canvas, (22, 14, 30), (x + 36, y, 130, 12))
         width = int(126 * min(value / most, 1))
         draw_rect(self.canvas, colour, (x + 38, y + 2, width, 8))
