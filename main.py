@@ -4106,8 +4106,10 @@ class Game:
         overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
         overlay.fill((0, 0, 0, 150))
         self.screen.blit(overlay, (0, 0))
-        pygame.draw.rect(self.screen, DARK_GREY, self.popup_rect, border_radius=16)
-        pygame.draw.rect(self.screen, WHITE, self.popup_rect, 4, border_radius=16)
+        # (change 190: taller than the quit pop-up, so the tick box is inside it)
+        panel = pygame.Rect(self.popup_rect.x, self.popup_rect.y, self.popup_rect.width, TUTORIAL_POPUP_HEIGHT)
+        pygame.draw.rect(self.screen, DARK_GREY, panel, border_radius=16)
+        pygame.draw.rect(self.screen, WHITE, panel, 4, border_radius=16)
         draw_pixel_text(self.screen, "Play the tutorial first?", 48, WHITE, (WIDTH // 2, HEIGHT // 2 - 60))
         draw_pixel_text(self.screen, "10 easy waves that show you everything", 24, YELLOW, (WIDTH // 2, HEIGHT // 2 - 20))
         self.yes_button.draw(self.screen)
@@ -4120,11 +4122,13 @@ class Game:
         if self.save_data["hide_tutorial_prompt"]:
             pygame.draw.line(self.screen, (120, 255, 130), (box.x + 4, box.centery), (box.x + 10, box.bottom - 5), 4)
             pygame.draw.line(self.screen, (120, 255, 130), (box.x + 10, box.bottom - 5), (box.right - 4, box.y + 4), 4)
-        draw_pixel_text(self.screen, "Don't show this again", 20, WHITE, (box.right + 12 + 90, box.centery))
+        words = make_pixel_text("Don't show this again", 24, WHITE)
+        self.screen.blit(words, words.get_rect(midleft=(box.right + 12, box.centery)))
 
     def get_dont_show_rect(self):
         """The tick box and its writing - clicking anywhere on it ticks or unticks it."""
-        return pygame.Rect(WIDTH // 2 - 120, HEIGHT // 2 + 86, 260, 32)
+        width = 24 + 12 + make_pixel_text("Don't show this again", 24, WHITE).get_width()     # (centred)
+        return pygame.Rect(WIDTH // 2 - width // 2, HEIGHT // 2 + 92, width, 32)
 
     def finish_tutorial(self):
         """The tutorial was beaten: the achievement and a bonus of coins for the Store (the first time only).

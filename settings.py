@@ -730,6 +730,7 @@ TUTORIAL_SPOTS = {"Standard": (935, 410), "Splash": (936, 572), "Spikes": (859, 
 #  the Splash tower in the middle of the right-hand circle, and the Spikes on the path between them)
 TUTORIAL_START_CRYSTALS = 500   # enough to place everything the tutorial asks for
 TUTORIAL_MIN_HEALTH = 30        # the tutorial can't be lost: health never goes below this
+TUTORIAL_POPUP_HEIGHT = 265     # change 190: the tutorial question's box (tall enough for the tick box)
 TUTORIAL_COINS = 60             # coins for the Store for finishing the tutorial (once)
 TUTORIAL_QUOTES = ["Well done, monster hunter! Now it's your turn...",
                    "You've got what it takes. The real monsters are waiting - go and show them!",
