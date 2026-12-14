@@ -3655,8 +3655,10 @@ class Game:
         """Main menu: small title + 4 staggered buttons, on the blood moon background."""
         self.screen.blit(self.menu_background, (0, 0))
         self.screen.blit(self.small_title_img, self.small_title_img.get_rect(center=(WIDTH // 2, 160)))
-        # Buttons only react to the mouse when the quit pop-up or settings aren't covering them
-        can_hover = not self.show_quit_popup and not self.show_settings and self.slot_popup is None
+        # Buttons only react to the mouse when a pop-up or the settings aren't covering them
+        # (change 193: the tutorial question counts too)
+        can_hover = (not self.show_quit_popup and not self.show_settings and self.slot_popup is None
+                     and not self.show_tutorial_popup)
         self.battle_button.draw(self.screen, can_hover=can_hover)
         self.towers_button.draw(self.screen, can_hover=can_hover)
         self.store_button.draw(self.screen, can_hover=can_hover)
