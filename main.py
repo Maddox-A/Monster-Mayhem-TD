@@ -3633,7 +3633,6 @@ class Game:
         if name == "Barrier":
             direction = self.get_barrier_direction(x, y)        # across the path (change 157)
         new_thing = self.player.place(name, x, y, direction)     # build it on the player's side
-        self.selected = new_thing               # show its range / info straight away
         x = new_thing.x
         y = new_thing.y
         # A thump, a puff of dust and a ring
