@@ -308,7 +308,7 @@ class KeyboardHelp:
         right = pygame.Rect(1044, 588, 220, 68)
         self.draw_line_to_box(surface, [(body.x + 16, 597), (left.right, 597)])
         self.draw_line_to_box(surface, [(body.right - 16, 597), (right.x, 597)])
-        self.draw_note(surface, left, ["Left click", "Choose"])
+        self.draw_note(surface, left, ["Left click", "Pick / place"])
         self.draw_note(surface, right, ["Right click", "Cancel"])
 
 

@@ -2069,8 +2069,8 @@ class Tutorial:
         self.add_info(steps, ["This is your top bar: your HEALTH on the left and your",
                               "CRYSTALS (your money) next to it. Monsters that reach the exit",
                               "take away health. The tutorial can't be lost - the real game can!"], ["hud"])
-        self.add_place(steps, "Standard", 0.14, ["Let's build your first tower. Drag the STANDARD tower (card 1,",
-                                                 "or press 1) to the glowing circle and click to put it down."])
+        self.add_place(steps, "Standard", 0.14, ["Let's build your first tower. Click the STANDARD tower (card 1,",
+                                                 "or press 1), then click inside the glowing circle."])
         self.add_step(steps, "start_wave", ["Now click START WAVE (or press Space) to send the first monsters."],
                       ["wave_button"])
         self.add_step(steps, "wave", ["Your tower shoots monsters that come into its range.",
@@ -2708,7 +2708,7 @@ class Game:
         self.icons = {}
         self.make_icons()
         self.selected = None            # the thing whose range / info is showing
-        self.dragging = None            # name of the defence being dragged, or None
+        self.dragging = None            # name of the defence being held, waiting to be placed, or None
         self.menu_open = True
         self.build_menu_layer = None    # the side menu, drawn once and kept until it changes (change 192)
         self.build_menu_shows = None    # what that picture shows (see draw_build_menu)
@@ -2991,9 +2991,6 @@ class Game:
             pass                        # a monster was spawned, so the click isn't used for towers
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             self.handle_click(event.pos)
-        elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
-            if self.dragging is not None:
-                self.drop(event.pos)
 
     def handle_key(self, key):
         """A key press during the game. Returns True if the key did something.
@@ -3568,6 +3565,11 @@ class Game:
             if self.get_menu_rect().collidepoint(pos):
                 return
 
+        # Holding a defence (change 205: click a card, then click the map - no need to hold the button down)
+        if self.dragging is not None:
+            self.drop(pos)
+            return
+
         # 3. Click something placed to show its range / info, click anywhere else to hide it
         self.selected = self.get_next_tower_at(pos)
         for thing in self.spikes + self.barriers:
@@ -3617,15 +3619,15 @@ class Game:
         return best
 
     def drop(self, pos):
+        """Builds the defence being held at pos. If it can't go there it stays in the player's hand, so they can
+        click somewhere else (or right click to put it away)."""
         name = self.dragging
-        self.dragging = None
         x = pos[0]
         y = pos[1]
         if not self.can_place(name, x, y):
-            # Can't go there: the drop is cancelled ("nope" unless it was just let go of over the menu)
-            if not self.get_menu_rect().collidepoint(pos):
-                self.play_sound("nope")
+            self.play_sound("nope")
             return
+        self.dragging = None
         direction = 0
         if name == "Barrier":
             direction = self.get_barrier_direction(x, y)        # across the path (change 157)
@@ -5920,7 +5922,7 @@ class Game:
         return pygame.Rect(first.x, first.y, last.right - first.x, first.height)
 
     def pick_defence(self, name):
-        """1-8: picks up that defence (as if dragged from the menu) - then click on the map to build it.
+        """1-8: picks up that defence (the same as clicking its card) - then click on the map to build it.
         Validation: only defences in the loadout (change 150), and only if it can be afforded."""
         if name not in self.get_menu_order():
             return
