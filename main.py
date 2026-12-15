@@ -2666,8 +2666,9 @@ class Game:
         self.wave_button = Button(x, y, width, height, "Start Wave", GREEN)
         # Shown when the player's health reaches 0
         self.game_over = False
-        self.game_over_button = Button(WIDTH // 2 - 130, 584, 260, 64, "Main Menu", BLUE)     # (on the results box)
-        self.history_button = Button(WIDTH // 2 - 420, 584, 260, 64, "History", (120, 70, 160))   # (change 175)
+        # (change 222: the two buttons sit side by side in the middle of the results box - History was outside it)
+        self.game_over_button = Button(WIDTH // 2 + 10, 584, 260, 64, "Main Menu", BLUE)     # (on the results box)
+        self.history_button = Button(WIDTH // 2 - 270, 584, 260, 64, "History", (120, 70, 160))   # (change 175)
         self.history_return = "playing"     # the screen the History screen's Back button goes back to
 
         # Testing buttons: speed up the game (bottom right of the game screen)...
@@ -4640,11 +4641,16 @@ class Game:
         self.yes_button.draw(self.canvas)
         self.no_button.draw(self.canvas)
         if self.can_save_here():
-            self.quit_save_button.draw(self.canvas)
+            # (change 222: the picture and the words are centred in the pop-up together)
             colour = WHITE
             if self.quit_save_rect.collidepoint(get_mouse_position()):
                 colour = YELLOW
             label = make_pixel_text("Save my game first", 36, colour)
+            total = self.quit_save_button.rect.width + 20 + label.get_width()
+            left = WIDTH // 2 - total // 2
+            self.quit_save_button.rect.x = left
+            self.quit_save_rect = pygame.Rect(left - 10, self.quit_save_rect.y, total + 20, self.quit_save_rect.height)
+            self.quit_save_button.draw(self.canvas)
             self.canvas.blit(label, (self.quit_save_button.rect.right + 20,
                                      self.quit_save_button.rect.centery - label.get_height() // 2), line_up="left")
 
@@ -5187,7 +5193,7 @@ class Game:
         if self.new_best and (self.end_timer // 20) % 2 == 0:
             draw_pixel_text(self.canvas, "NEW BEST!", 34, (255, 120, 220), (panel.x + 500, panel.y + 460))
         # Coins earned for the Store (change 150)
-        draw_pixel_text(self.canvas, "+" + str(self.coins_earned) + " coins", 26, YELLOW, (panel.x + 200, panel.y + 460))
+        draw_pixel_text(self.canvas, "+" + str(self.coins_earned) + " coins", 26, YELLOW, (WIDTH // 2, panel.y + 470))
         self.game_over_button.draw(self.canvas, can_hover=can_hover)
         self.history_button.draw(self.canvas, can_hover=can_hover)
 
