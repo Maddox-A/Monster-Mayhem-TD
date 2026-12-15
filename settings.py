@@ -166,23 +166,25 @@ MAP_PATHS = {
     # (change 100: the map now has more room at the top, so every y here moved down:
     #  new y = (old y + 111.2) x 720 / 831.2 - the top straight went from y 62 to y 150, so a Boss fits above it)
     0: [
-        # Change 219: both loops were redrawn as clean crossings, like the tutorial map: the path goes straight over
-        # itself at a right angle (the bottom-right loop crosses at (960, 500), the top-left one at (208, 242)),
-        # the loops are round, and every lane keeps at least a stone's width of grass from the next one, so the
-        # paving isn't a thick blob where the lanes get close.
-        (20, 583), (130, 583), (900, 583), (926, 579), (948, 565), (959, 544), (961, 520),
-        # up the middle of the crossing, then round the bottom-right loop (up and over the top first)
-        (960, 500), (960, 470), (952, 440), (932, 414), (900, 395), (860, 388), (810, 386), (762, 394),
-        (728, 414), (712, 444), (716, 470), (740, 487), (782, 495), (840, 497), (900, 497),
-        # back over the crossing heading right, and up the right-hand column
-        (932, 499), (960, 500), (985, 497), (1010, 482), (1030, 456), (1040, 420), (1040, 218), (1028, 186),
-        (1000, 162), (960, 152), (900, 150), (290, 150),
-        # along the top, and down onto the top-left loop, which is gone round once (down first)
-        (256, 154), (230, 168), (214, 196), (208, 242), (210, 276), (224, 314), (254, 346), (298, 362),
-        (346, 364), (392, 348), (424, 316), (436, 276), (426, 244), (396, 228), (360, 226), (310, 228),
-        (262, 234), (232, 240),
-        # back over the crossing heading left, and down the left-hand column to the bottom portal
-        (208, 242), (180, 252), (152, 274), (134, 308), (128, 346),
+        (20, 583), (130, 583), (840, 583), (880, 576), (902, 560), (912, 534),
+        (912, 499), (910, 460), (906, 444), (896, 429), (878, 416), (856, 406),
+        (830, 399), (802, 398), (774, 399), (748, 406), (726, 416), (708, 429),
+        (698, 444), (694, 460), (698, 477), (708, 491), (726, 504), (748, 514),
+        (774, 521), (802, 522), (830, 521),
+        # leave the loop at the bottom and sweep round to the right, up into the column
+        # (the column's stones go from x 1060 to 1116, so its middle is x 1088)
+        (856, 517), (885, 514), (915, 508), (940, 495), (960, 477), (974, 456),
+        (978, 434), (978, 218), (964, 183),
+        (930, 159), (880, 150), (270, 150),
+        # a wide, round corner from the top straight down onto the top-left loop
+        (240, 153), (212, 164), (194, 179), (185, 199), (183, 218),
+        (188, 248), (192, 274), (196, 290), (207, 306), (224, 320), (247, 330),
+        (274, 336), (302, 339), (330, 336), (357, 330), (380, 320), (397, 306),
+        (408, 290), (412, 274), (408, 257), (397, 242), (380, 228), (357, 218),
+        (330, 212), (302, 209), (274, 211),
+        # leave the loop at the top and sweep round to the left (staying high), down into the column
+        # (the column's stones go from x 210 to 266, so its middle is x 238)
+        (245, 213), (212, 219), (182, 231), (158, 246), (144, 263), (135, 283), (130, 304), (128, 323),
         (128, 583), (128, 692),
     ],
     # Dusty Dunes: left portal -> top-right square -> down the middle (2 crossings) -> left square -> right -> right loop -> down to the bottom portal
