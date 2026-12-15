@@ -69,7 +69,11 @@ def make_cover(picture):
                 elif y > PORTAL_BOTTOM:
                     down = (y - PORTAL_BOTTOM) / FADE
                 else:
+                    # beside the portal only the grass is covered (its frame, ring and path are left alone)
+                    pixel = picture.get_at((x, y))
                     down = 0.0
+                    if 55 < pixel.g < 105 and pixel.r > 40 and pixel.b < 50 and 6 < pixel.g - pixel.r < 40:
+                        down = 1.0
             colour = cover.get_at((x, y))
             cover.set_at((x, y), (colour.r, colour.g, colour.b, int(255 * across * down)))
     return cover
