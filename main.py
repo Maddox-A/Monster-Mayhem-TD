@@ -2074,7 +2074,7 @@ class Tutorial:
                               "Build defences to stop them before they get there."], [])
         self.add_info(steps, ["This is your top bar: your HEALTH on the left and your",
                               "CRYSTALS (your money) next to it. Monsters that reach the exit",
-                              "take away health. The tutorial can't be lost - the real game can!"], ["hud"])
+                              "take away health."], ["hud"])
         self.add_place(steps, "Standard", 0.14, ["Let's build your first tower. Click the STANDARD tower (card 1,",
                                                  "or press 1), then click inside the glowing circle."])
         self.add_step(steps, "start_wave", ["Now click START WAVE (or press Space) to send the first monsters."],
@@ -2425,7 +2425,7 @@ class Tutorial:
             self.draw_dim(screen, self.get_regions(game))
             lines = ["A monster got through! Each one that reaches the exit takes health",
                      "(see it at the top left). Don't worry: for the rest of this lesson",
-                     "they can't take any more. In the real game they can!"]
+                     "they can't take any more."]
             self.draw_box(screen, pygame.Rect(130, 250, 880, 160), lines, True, False)
             return
         if step["kind"] == "monster":
