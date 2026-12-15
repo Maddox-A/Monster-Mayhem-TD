@@ -2103,6 +2103,9 @@ class Tutorial:
                               "P pause   T change what a tower aims at   H help   Esc menu",
                               "Q / W / E hero powers.  Right click cancels.",
                               "A number on a card turns RED when you can't afford it."], [])
+        self.add_info(steps, ["SAVE: this button (top right) saves your game in one of 3 slots, so you",
+                              "can carry on later. It also appears when you try to leave a game.",
+                              "(The tutorial itself can't be saved.)"], ["save"])
         # ----- every defence, one at a time -----
         self.add_card(steps, "Standard", ["STANDARD TOWER", "Cheap and quick. Shoots one", "monster at a time. Ground only."])
         self.add_card(steps, "Splash", ["SPLASH TOWER", "Explosions hurt groups. Hits", "ground AND flying monsters."])
@@ -2264,6 +2267,8 @@ class Tutorial:
                 regions.append(("rect", pygame.Rect(0, 0, WIDTH, HUD_HEIGHT)))
             elif name == "health":
                 regions.append(health)
+            elif name == "save":
+                regions.append(("rect", game.save_hud_rect))
             elif name == "wave_button":
                 regions.append(("rect", game.wave_button.rect))
             elif name == "speed":
@@ -2686,7 +2691,7 @@ class Game:
         # Settings panel: each button's text is the label shown next to it
         # (Game speed is not in here - it will be its own feature in the game itself)
         # The panel is just big enough for one column of options, so it looks neat
-        self.settings_rect = pygame.Rect(WIDTH // 2 - 200, HEIGHT // 2 - 200, 400, 472)
+        self.settings_rect = pygame.Rect(WIDTH // 2 - 200, HEIGHT // 2 - 190, 400, 380)
         column_x = self.settings_rect.x + 70
         top_y = self.settings_rect.y + 85
         gap = 72                        # distance from one option to the next
@@ -2715,8 +2720,10 @@ class Game:
                                         "Close", RED, image_path=os.path.join(titles, "close.png"))
         self.close_settings_button = Button(self.settings_rect.right - 58, self.settings_rect.y + 12, 44, 44,
                                             "Close", RED, image_path=os.path.join(titles, "close.png"))
-        self.save_button = Button(WIDTH // 2 - 62, self.settings_rect.bottom - 80, 56, 56, "Save", GREEN,
-                                  image_path=os.path.join(titles, "confirm.png"))
+        # Change 216: saving moved out of Settings (it is only for sound, music, help and feedback). There is a SAVE
+        # button with a floppy disk in the top bar, and one in the "Are you sure you want to leave?" pop-up
+        self.save_hud_rect = pygame.Rect(WIDTH - 118, 5, 106, 40)
+        self.quit_save_rect = pygame.Rect(WIDTH // 2 - 215, HEIGHT // 2 + 92, 430, 60)
         # Feedback (change 207): the 4th option in Settings, and the announcement that asks for it
         self.feedback_button = pygame.Rect(column_x, top_y + gap * 3, 56, 56)
         self.feedback = FeedbackBox()
@@ -2913,6 +2920,11 @@ class Game:
                         self.quit()
                 elif self.no_button.is_clicked(event):
                     self.show_quit_popup = False
+                elif (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and self.can_save_here()
+                        and self.quit_save_rect.collidepoint(event.pos)):
+                    # Change 216: go to the save slots (the game isn't left)
+                    self.show_quit_popup = False
+                    self.open_slot_popup("save")
                 elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
                     self.show_quit_popup = False    # Esc again = same as No
                 continue
@@ -2927,20 +2939,7 @@ class Game:
 
             # While the settings panel is open, only its buttons can be used
             if self.show_settings:
-                if self.save_button.is_clicked(event):
-                    # Save: in a Solo game it opens the save slots, anywhere else it just closes (change 174)
-                    self.show_settings = False
-                    if (self.state == "playing" and self.selected_mode == "Solo" and not self.is_finished()
-                            and self.tutorial is None):
-                        self.open_slot_popup("save")
-                    elif self.state == "playing" and self.selected_mode == "vs AI":
-                        # (change 187: saving is only for Solo games - tell the player instead of doing nothing)
-                        self.messages.append(FloatingText(WIDTH // 2, 300, "Saving isn't available against the AI",
-                                                          YELLOW, 36, 150))
-                    elif self.state == "playing" and self.tutorial is not None:
-                        self.messages.append(FloatingText(WIDTH // 2, 300, "The tutorial can't be saved",
-                                                          YELLOW, 36, 150))
-                elif self.close_settings_button.is_clicked(event):
+                if self.close_settings_button.is_clicked(event):
                     self.show_settings = False
                 elif event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
                     self.show_settings = False      # Esc = same as Close
@@ -3076,6 +3075,9 @@ class Game:
         if self.game_settings_button.is_clicked(event):
             self.dragging = None
             self.show_settings = True
+        elif (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
+                and self.save_hud_rect.collidepoint(event.pos)):
+            self.try_to_save()
         elif self.can_start_wave() and self.wave_button.is_clicked(event):
             self.start_wave()
         elif self.speed_button.is_clicked(event):
@@ -4363,6 +4365,58 @@ class Game:
                 "health": int(self.player.health), "crystals": int(self.player.crystals), "towers": towers,
                 "spikes": spikes, "barriers": barriers, "abilities": abilities, "stats": stats}
 
+    def can_save_here(self):
+        """Change 216: only a Solo game that isn't finished or the tutorial can be saved."""
+        return (self.state == "playing" and self.selected_mode == "Solo" and not self.is_finished()
+                and self.tutorial is None)
+
+    def try_to_save(self):
+        """The SAVE button in the top bar: opens the save slots, or says why saving isn't possible."""
+        self.dragging = None
+        if self.can_save_here():
+            self.open_slot_popup("save")
+        elif self.state == "playing" and self.selected_mode == "vs AI":
+            self.messages.append(FloatingText(WIDTH // 2, 300, "Saving isn't available against the AI", YELLOW, 36, 150))
+        elif self.state == "playing" and self.tutorial is not None:
+            self.messages.append(FloatingText(WIDTH // 2, 300, "The tutorial can't be saved", YELLOW, 36, 150))
+
+    def draw_floppy_disk(self, rect, bright):
+        """A floppy disk, the classic 'save' picture, fitted inside rect."""
+        size = min(rect.width, rect.height)
+        box = pygame.Rect(0, 0, size, size)
+        box.center = rect.center
+        body = (60, 110, 200)
+        if bright:
+            body = (90, 140, 230)
+        draw_rect(self.canvas, (15, 20, 40), box.inflate(4, 4), border_radius=5)
+        draw_rect(self.canvas, body, box, border_radius=4)
+        unit = size / 10
+        # the metal shutter at the top, with its slot
+        shutter = pygame.Rect(box.x + int(unit * 2), box.y, int(unit * 6), int(unit * 3.4))
+        draw_rect(self.canvas, (205, 210, 220), shutter)
+        draw_rect(self.canvas, (40, 50, 80), (shutter.x + int(unit * 4.2), shutter.y + int(unit * 0.6),
+                                                int(unit * 1.2), int(unit * 2.2)))
+        # the white label at the bottom
+        label = pygame.Rect(box.x + int(unit * 1.5), box.y + int(unit * 5.2), int(unit * 7), int(unit * 4.8))
+        draw_rect(self.canvas, WHITE, label)
+        draw_line(self.canvas, (150, 160, 190), (label.x + int(unit), label.y + int(unit * 1.6)),
+                  (label.right - int(unit), label.y + int(unit * 1.6)), 2)
+        draw_line(self.canvas, (150, 160, 190), (label.x + int(unit), label.y + int(unit * 3.2)),
+                  (label.right - int(unit), label.y + int(unit * 3.2)), 2)
+
+    def draw_save_button(self, can_hover):
+        """Change 216: the SAVE button in the top bar - a floppy disk with the word SAVE next to it."""
+        over = can_hover and self.save_hud_rect.collidepoint(get_mouse_position())
+        box = self.save_hud_rect
+        draw_rect(self.canvas, (40, 36, 60), box, border_radius=8)
+        border = (170, 170, 220)
+        if over:
+            border = YELLOW
+        draw_rect(self.canvas, border, box, 2, border_radius=8)
+        words = make_pixel_text("SAVE", 24, WHITE)
+        self.canvas.blit(words, (box.x + 10, box.centery - words.get_height() // 2), line_up="left")
+        self.draw_floppy_disk(pygame.Rect(box.right - 36, box.y + 4, 32, 32), over)
+
     def open_slot_popup(self, kind):
         self.slot_popup = kind
         self.slot_confirm = None
@@ -4592,8 +4646,12 @@ class Game:
     def draw_quit_popup(self):
         """Darkens the screen and shows Are you sure? with Yes / No."""
         fill_see_through(self.canvas, (0, 0, 0, 150))       # darkens everything behind it
-        draw_rect(self.canvas, DARK_GREY, self.popup_rect, border_radius=16)
-        draw_rect(self.canvas, WHITE, self.popup_rect, 4, border_radius=16)
+        popup = self.popup_rect
+        if self.can_save_here():
+            popup = popup.copy()
+            popup.height = 310                      # (room for the "Save my game first" button, change 216)
+        draw_rect(self.canvas, DARK_GREY, popup, border_radius=16)
+        draw_rect(self.canvas, WHITE, popup, 4, border_radius=16)
         # (change 161: pixel writing, to match the pixel-art buttons - it was the normal smooth font)
         draw_pixel_text(self.canvas, "Are you sure you want to leave?", 48, WHITE, (WIDTH // 2, HEIGHT // 2 - 60))
         if self.state == "playing":
@@ -4601,6 +4659,15 @@ class Game:
                             (WIDTH // 2, HEIGHT // 2 - 20))
         self.yes_button.draw(self.canvas)
         self.no_button.draw(self.canvas)
+        if self.can_save_here():
+            over = self.quit_save_rect.collidepoint(get_mouse_position())
+            colour = (60, 110, 200)
+            if over:
+                colour = (90, 140, 230)
+            draw_pixel_panel(self.canvas, self.quit_save_rect, colour + (255,))
+            self.draw_floppy_disk(pygame.Rect(self.quit_save_rect.x + 18, self.quit_save_rect.y + 10, 40, 40), over)
+            draw_pixel_text(self.canvas, "SAVE MY GAME FIRST", 30, WHITE,
+                            (self.quit_save_rect.centerx + 26, self.quit_save_rect.centery))
 
     def draw_settings(self):
         """Darkens the screen and shows the settings panel with a label next to each option."""
@@ -4635,10 +4702,6 @@ class Game:
         draw_feedback_button(self.canvas, self.feedback_button,
                              can_hover and self.feedback_button.collidepoint(get_mouse_position()))
         self.close_settings_button.draw(self.canvas, can_hover=can_hover)
-        self.save_button.draw(self.canvas, can_hover=can_hover)
-        label = make_pixel_text(self.save_button.text, 40, WHITE)
-        self.canvas.blit(label, (self.save_button.rect.right + 15, self.save_button.rect.centery - label.get_height() // 2),
-                         line_up="left")
 
         if self.state == "playing":
             draw_text(self.canvas, "Game paused", 32, YELLOW, (WIDTH // 2, self.settings_rect.bottom + 30))
@@ -5246,6 +5309,7 @@ class Game:
         fill_see_through(self.canvas, (10, 6, 20, 150), (0, 0, WIDTH, HUD_HEIGHT))
         draw_line(self.canvas, (22, 14, 30), (0, HUD_HEIGHT), (WIDTH, HUD_HEIGHT), 3)
         self.game_settings_button.draw(self.canvas, can_hover=can_hover)
+        self.draw_save_button(can_hover)
 
         # Health: the white part shows health just lost, then slides away
         bar = pygame.Rect(HEALTH_BAR)
@@ -5287,7 +5351,7 @@ class Game:
         if TEST_BUTTONS:
             draw_pixel_text(self.canvas, "DEV: C +500  N next wave  H health", 18, (255, 140, 140), (1000, 25))
         else:
-            draw_pixel_text(self.canvas, "H Help   P Pause   Esc Menu", 20, (210, 210, 210), (1120, 25))
+            draw_pixel_text(self.canvas, "H Help   P Pause   Esc Menu", 20, (210, 210, 210), (985, 25))
 
     def draw_build_menu(self):
         """The side menu of defences. Change 192: it is drawn on its own layer, which is only drawn again when
