@@ -27,8 +27,12 @@ SEAM = 62                       # the x of the hard line (the strip was cut at s
 COVER_WIDTH = 114               # the grass covers picture x 0 to 114 (the last bit fades out)
 FADE = 14                       # how many pixels the grass fades in over
 PORTAL_TOP = 690                # the portal and its path stub (picture y) are not covered
-PORTAL_BOTTOM = 880
+PORTAL_BOTTOM = 860
 COVER_BOTTOM = 940              # below this the picture is left alone (the bottom portal is there)
+PORTAL_X = 30                   # the middle of the portal (picture x, y) and how far its frame reaches
+PORTAL_Y = 770
+PORTAL_RX = 34
+PORTAL_RY = 92
 GRASS_FROM = 70                 # the grass is copied from picture x 70 to 112
 GRASS_TO = 112
 
@@ -72,11 +76,31 @@ def make_cover(picture):
                     # beside the portal only the grass is covered (its frame, ring and path are left alone)
                     pixel = picture.get_at((x, y))
                     down = 0.0
-                    if 55 < pixel.g < 105 and pixel.r > 40 and pixel.b < 50 and 6 < pixel.g - pixel.r < 40:
+                    if 40 < pixel.g < 105 and pixel.r > 30 and pixel.b < 50 and 4 < pixel.g - pixel.r < 40:
                         down = 1.0
+                    # keep well away from the portal itself, so its dark frame is never painted over
+                    distance = ((x - PORTAL_X) / PORTAL_RX) ** 2 + ((y - PORTAL_Y) / PORTAL_RY) ** 2
+                    if distance < 1.2:
+                        down = down * max(0.0, (distance - 1.0) / 0.2)
             colour = cover.get_at((x, y))
             cover.set_at((x, y), (colour.r, colour.g, colour.b, int(255 * across * down)))
     return cover
+
+
+def restore_portals(result, source):
+    """The fog removal can darken a portal's green ring, so each portal is put back exactly as it was in the
+    original picture (fading out over the last bit, so there is no edge)."""
+    for (centre_x, centre_y, radius_x, radius_y) in [(PORTAL_X, PORTAL_Y, PORTAL_RX, PORTAL_RY), (155, 985, 100, 55)]:
+        for x in range(max(0, centre_x - radius_x), centre_x + radius_x):
+            for y in range(max(0, centre_y - radius_y), min(result.get_height(), centre_y + radius_y)):
+                distance = ((x - centre_x) / radius_x) ** 2 + ((y - centre_y) / radius_y) ** 2
+                if distance >= 1.0:
+                    continue
+                keep = min(1.0, (1.0 - distance) / 0.15)        # 1 in the middle, fading to 0 at the edge
+                new = result.get_at((x, y))
+                old = source.get_at((x, y))
+                result.set_at((x, y), (int(old.r * keep + new.r * (1 - keep)), int(old.g * keep + new.g * (1 - keep)),
+                                       int(old.b * keep + new.b * (1 - keep))))
 
 
 if __name__ == "__main__":
@@ -85,6 +109,7 @@ if __name__ == "__main__":
     pygame.display.set_mode((10, 10))
     source = pygame.image.load(sys.argv[1]).convert()
     result = defog_map.defog(defog_map.defog(source))     # twice, so the fog really is gone
+    restore_portals(result, source)
     result.blit(make_cover(result), (0, 0))
     pygame.image.save(result, sys.argv[2])
     print("saved", sys.argv[2])
