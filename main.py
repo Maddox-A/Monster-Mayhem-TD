@@ -194,6 +194,7 @@ def get_monster_height(name):
 
 
 mouse_hidden = False    # True while the announcement or feedback box covers the screen (change 207)
+mouse_blocker = None    # a function that says "the tutorial has greyed out this spot" (change 211)
 
 
 def get_mouse_position():
@@ -204,6 +205,14 @@ def get_mouse_position():
     into a position in the game. Returns: (x, y)."""
     if mouse_hidden:
         return (-1000, -1000)       # so the buttons behind don't grow
+    position = get_real_mouse_position()
+    if mouse_blocker is not None and mouse_blocker(position):
+        return (-1000, -1000)       # pointing at something greyed out by the tutorial: it isn't pointed at
+    return position
+
+
+def get_real_mouse_position():
+    """Where the mouse really is, whatever is covering it (see get_mouse_position)."""
     desktop_x, desktop_y = pygame.mouse.get_pos(desktop=True)
     window_x, window_y = pygame.display.get_window_position()
     # Change 192: the game is drawn at RENDER_SCALE (with black bars if the screen isn't 16:9), so the position in
@@ -2060,6 +2069,7 @@ class Tutorial:
         self.alert = False                  # True while "a monster got through" is up (the game is frozen)
         self.escape_seen = False            # a monster has got to the exit and it has been explained
         self.box_age = 0                    # frames the message box has shown (it turns see-through after a while)
+        self.last_box = pygame.Rect(0, 0, 0, 0)     # where the message box was drawn last (change 211)
         self.spot = None                    # where the current "place" step wants the defence (x, y)
         self.start_count = 0                # how many of that defence there were when the step began
         self.start_speed = 0
@@ -2273,6 +2283,21 @@ class Tutorial:
                     regions.append(("circle", self.tower.x, self.tower.y - 8, 40))
         return regions
 
+    def is_greyed_at(self, game, pos):
+        """Is the spot pos greyed out by the tutorial right now? (Change 209: nothing greyed out can be pointed at,
+        so a tower doesn't show its range while the tutorial is pointing at something else.)"""
+        step = self.current()
+        if step is None or self.free or step["kind"] == "wave":
+            return False
+        regions = self.get_regions(game)
+        always_grey = self.alert or step["kind"] in ["monster", "card", "restart"]
+        if not always_grey and len(regions) == 0:
+            return False                        # nothing is greyed on this step
+        for region in regions:
+            if self.in_region(region, pos):
+                return False
+        return True
+
     def in_region(self, region, pos):
         if region[0] == "circle":
             return distance_between(pos[0], pos[1], region[1], region[2]) <= region[3]
@@ -2346,6 +2371,12 @@ class Tutorial:
         """Every frame: has the player done what the current step asks? If so, go on to the next step."""
         self.box_age = self.box_age + 1
         step = self.current()
+        # Change 210: while a grey message is showing, nothing is held or chosen - a held tower, a chosen tower
+        # or a meteor being aimed would be sitting on top of the grey screen and look wrong
+        if self.alert or (step is not None and step["kind"] in ["info", "monster", "card", "restart"]):
+            game.dragging = None
+            game.selected = None
+            game.aiming = False
         if step is None or self.alert:
             return
         kind = step["kind"]
@@ -2403,6 +2434,7 @@ class Tutorial:
 
     def draw_box(self, screen, box, lines, click_text, can_fade):
         """The message box, drawn on its own layer so it can fade."""
+        self.last_box = box                 # (the box can be pointed at, even though it is on the grey part)
         layer = make_layer(screen, (box.width, box.height))
         draw_pixel_panel(layer, pygame.Rect(0, 0, box.width, box.height), (22, 16, 40, 240))
         y = 36
@@ -2418,6 +2450,7 @@ class Tutorial:
 
     def draw(self, game):
         step = self.current()
+        self.last_box = pygame.Rect(0, 0, 0, 0)
         if step is None:
             return
         screen = game.canvas
@@ -2724,6 +2757,7 @@ class Game:
         self.make_icons()
         self.selected = None            # the thing whose range / info is showing
         self.dragging = None            # name of the defence being held, waiting to be placed, or None
+        self.picked_with_mouse = False  # True if it was picked up by pressing on its card (letting go drops it)
         self.menu_open = True
         self.build_menu_layer = None    # the side menu, drawn once and kept until it changes (change 192)
         self.build_menu_shows = None    # what that picture shows (see draw_build_menu)
@@ -3017,6 +3051,14 @@ class Game:
             pass                        # a monster was spawned, so the click isn't used for towers
         elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             self.handle_click(event.pos)
+        elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+            # Change 212: a defence picked up with the mouse can be dragged and dropped (letting go over the menu
+            # again - a plain click on the card - keeps it in hand, to click on the map). One picked with a
+            # number key (1-8) is only placed by clicking on the map.
+            if self.dragging is not None and self.picked_with_mouse:
+                if not self.get_menu_rect().collidepoint(event.pos):
+                    self.drop(event.pos)
+            self.picked_with_mouse = False
 
     def handle_key(self, key):
         """A key press during the game. Returns True if the key did something.
@@ -3586,6 +3628,7 @@ class Game:
                 if self.get_card_rect(number).collidepoint(pos):
                     if self.crystals >= TOWER_TYPES[name]["cost"]:
                         self.dragging = name
+                        self.picked_with_mouse = True
                         self.selected = None
                     return
             if self.get_menu_rect().collidepoint(pos):
@@ -3862,8 +3905,9 @@ class Game:
 
     # ----- Drawing each screen -----
     def draw(self):
-        global mouse_hidden
+        global mouse_hidden, mouse_blocker
         mouse_hidden = self.announcement.showing or self.feedback.showing
+        mouse_blocker = self.is_mouse_blocked
         if self.state == "loading":
             self.draw_loading()
         elif self.state == "fading":
@@ -5081,6 +5125,17 @@ class Game:
         self.game_over_button.draw(self.canvas, can_hover=can_hover)
         self.history_button.draw(self.canvas, can_hover=can_hover)
 
+    def is_mouse_blocked(self, position):
+        """Change 211: True if the tutorial has greyed out this spot, so nothing there reacts to the mouse (no
+        hover boxes, no growing buttons). Not while holding a defence or aiming - that follows the mouse."""
+        if self.state != "playing" or self.tutorial is None or self.is_finished():
+            return False
+        if self.dragging is not None or self.aiming:
+            return False
+        if self.tutorial.last_box.collidepoint(position):
+            return False
+        return self.tutorial.is_greyed_at(self, position)
+
     def draw_game(self):
         """The game screen: the map, the side being shown (defences, monsters, effects), then everything on top.
         The map, monsters and towers shake (when something big happens) - the buttons and writing on top don't."""
@@ -5970,6 +6025,7 @@ class Game:
             return
         if self.crystals >= TOWER_TYPES[name]["cost"]:
             self.dragging = name
+            self.picked_with_mouse = False
             self.selected = None
             self.aiming = False
             self.play_sound("pick")
@@ -6229,13 +6285,12 @@ class Game:
         draw_pixel_text(self.canvas, text, size, colour, (WIDTH // 2 - 90, HEIGHT - 120))
 
     def draw_cancel_hint(self):
-        """Change 206: whenever something is being held or is selected, says that a right click lets go of it."""
+        """Change 206: while a defence is being held, says that a right click cancels it.
+        (Change 212: not for a chosen tower - clicking somewhere else closes its box, like before.)"""
         if self.is_finished() or self.watching_ai:
             return
         if self.dragging is not None:
             words = "Click to place  -  RIGHT CLICK to cancel"
-        elif self.selected is not None:
-            words = "RIGHT CLICK to deselect"
         else:
             return                      # (the meteor writes its own "right click cancels" message)
         middle = WIDTH // 2
