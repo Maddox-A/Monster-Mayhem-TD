@@ -1907,8 +1907,12 @@ if len(sys.argv) > 1:
     which = []
     for argument in sys.argv[1:]:
         which.append(int(argument))
+STONES_ON_MAP_1 = 40    # change 220: Night Meadow's stones are thinner, like the original map, so its loops stay open
 for number in which:
     print("Map", number, "-", STYLES[number]["name"])
+    PATH_STONES = 48
+    if number == 1:
+        PATH_STONES = STONES_ON_MAP_1
     if number == 1:
         night_meadow()
     elif number == 2:
