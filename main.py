@@ -2058,9 +2058,10 @@ class Tutorial:
     """Change 178 (rebuilt in change 196): the guide for the tutorial. It is a list of steps. Each step shows a
     message, and most of them grey out the screen except for one place (a tower, a card, a button...). The player
     can only click or build where the step points, so it can't go wrong. After 5 guided waves the tutorial
-    restarts and the player plays all 10 waves on their own.
-    Kinds of step: "info", "card", "monster" and "restart" (click to carry on), "place" (build in the circle),
-    "start_wave", "wave" (watch it), "click_tower", "upgrade", "ability", "fast_forward" and "free"."""
+    carries on from wave 5 (change 215) and the player plays the last 5 waves on their own.
+    Kinds of step: "info", "card", "monster" and "warning", "finish" (click to carry on), "place" (build in the circle),
+    "start_wave", "wave" (watch it), "click_tower", "upgrade", "ability", "fast_forward" and "free".
+    ("warning" is a big warning about the Flyers, change 214, and "finish" ends the guided waves, change 215.)"""
 
     def __init__(self, game):
         self.step_number = 0
@@ -2127,8 +2128,8 @@ class Tutorial:
         self.add_place(steps, "Spikes", 0.6, ["Now SPIKES (card 7), on the path. Stack them for more damage."])
         self.add_step(steps, "start_wave", ["Start wave 3."], ["wave_button"])
         self.add_step(steps, "wave", ["Spikes and towers working together. Nice."], [])
-        self.add_info(steps, ["Coming up: FLYERS! Only SPLASH, POISON and the SNIPER reach them.",
-                              "The panel at the bottom warns you a few waves before they arrive."], [])
+        self.add_step(steps, "warning", ["Only SPLASH, POISON and the SNIPER can reach them.",
+                                         "The panel at the bottom warns you a few waves before they arrive."], [])
         self.add_place(steps, "Splash", 0.55, ["Add a second SPLASH tower for the Flyers."])
         self.add_place(steps, "Standard", 0.66, ["And a STANDARD tower further along."])
         self.add_step(steps, "start_wave", ["Start wave 4."], ["wave_button"])
@@ -2143,8 +2144,8 @@ class Tutorial:
         self.add_step(steps, "wave", ["Watch your defence work."], [])
         self.add_info(steps, ["STARS: beat ALL the waves with 80+ health for 3 stars,",
                               "40+ health for 2 stars, or less for 1. The real game has 50 waves!"], [])
-        self.add_step(steps, "restart", ["Well done - you know everything now!",
-                                         "The tutorial starts again from wave 1 and YOU play all 10 waves."], [])
+        self.add_step(steps, "finish", ["Well done - you know everything now!",
+                                        "The tutorial carries on from wave 5: YOU play waves 6 to 10."], [])
         self.add_step(steps, "free", ["Your turn! Build, upgrade and use your powers. Start the waves yourself."], [])
         return steps
 
@@ -2170,7 +2171,7 @@ class Tutorial:
         return self.steps[self.step_number]
 
     def is_info_step(self, step):
-        return step["kind"] in ["info", "card", "monster", "restart"]
+        return step["kind"] in ["info", "card", "monster", "warning", "finish"]
 
     def advance(self, game):
         """Goes to the next step and gets it ready."""
@@ -2194,10 +2195,7 @@ class Tutorial:
 
     def continue_info(self, game):
         """"Click to continue" was clicked."""
-        if self.current()["kind"] == "restart":
-            game.restart_tutorial_for_free_play()
-        else:
-            self.advance(game)
+        self.advance(game)
 
     def prepare_place(self, game, step):
         """Finds where this step's defence should go, makes sure there are enough crystals and counts how many
@@ -2290,7 +2288,7 @@ class Tutorial:
         if step is None or self.free or step["kind"] == "wave":
             return False
         regions = self.get_regions(game)
-        always_grey = self.alert or step["kind"] in ["monster", "card", "restart"]
+        always_grey = self.alert or step["kind"] in ["monster", "card", "warning", "finish"]
         if not always_grey and len(regions) == 0:
             return False                        # nothing is greyed on this step
         for region in regions:
@@ -2373,7 +2371,7 @@ class Tutorial:
         step = self.current()
         # Change 210: while a grey message is showing, nothing is held or chosen - a held tower, a chosen tower
         # or a meteor being aimed would be sitting on top of the grey screen and look wrong
-        if self.alert or (step is not None and step["kind"] in ["info", "monster", "card", "restart"]):
+        if self.alert or (step is not None and step["kind"] in ["info", "monster", "card", "warning", "finish"]):
             game.dragging = None
             game.selected = None
             game.aiming = False
@@ -2467,7 +2465,10 @@ class Tutorial:
         if step["kind"] == "card":
             self.draw_tower_card(game, screen, step)
             return
-        if step["kind"] == "restart":
+        if step["kind"] == "warning":
+            self.draw_warning(game, screen, step)
+            return
+        if step["kind"] == "finish":
             self.draw_dim(screen, [])
             self.draw_box(screen, pygame.Rect(130, 250, 880, 140), step["text"], True, False)
             return
@@ -2505,6 +2506,38 @@ class Tutorial:
             draw_pixel_text(screen, line, 26, WHITE, (box.centerx, y))
             y = y + 30
         self.draw_continue(screen, (box.centerx, box.bottom - 18))
+
+    def draw_warning(self, game, screen, step):
+        """Change 214: a big flashing warning about the Flyers, with their picture and the defences that can hit them."""
+        self.draw_dim(screen, [])
+        box = pygame.Rect(130, 90, 1020, 540)
+        draw_pixel_panel(screen, box, (40, 12, 16, 250))
+        flash = (pygame.time.get_ticks() // 300) % 2
+        edge = HEALTH_RED
+        if flash == 1:
+            edge = YELLOW
+        draw_rect(screen, edge, box.inflate(10, 10), 6)
+        draw_pixel_text(screen, "WARNING!!", 110, edge, (box.centerx, box.y + 70))
+        # the Flyer, big, on the left
+        frames = game.monster_animations["Flyer"]["right"]
+        picture = frames[(pygame.time.get_ticks() // 70) % len(frames)]
+        scale = 200 / picture.get_height()
+        picture = pygame.transform.scale(picture, (int(picture.get_width() * scale), 200))
+        screen.blit(picture, picture.get_rect(center=(box.x + 190, box.y + 245)))
+        draw_pixel_text(screen, "FLYERS ARE COMING!", 52, YELLOW, (box.x + 640, box.y + 190))
+        draw_pixel_text(screen, "They fly over Spikes and Barriers.", 28, WHITE, (box.x + 640, box.y + 240))
+        # the defences that can shoot them down
+        draw_pixel_text(screen, "Only these can shoot them down:", 30, WHITE, (box.x + 640, box.y + 290))
+        names = ["Splash", "Poison", "Sniper"]
+        for number in range(len(names)):
+            icon = game.icons[names[number]]
+            scale = 90 / icon.get_height()
+            icon = pygame.transform.scale(icon, (int(icon.get_width() * scale), 90))
+            x = box.x + 470 + number * 170
+            screen.blit(icon, icon.get_rect(center=(x, box.y + 365)))
+            draw_pixel_text(screen, names[number].upper(), 26, YELLOW, (x, box.y + 430))
+        draw_pixel_text(screen, step["text"][1], 26, WHITE, (box.centerx, box.y + 478))
+        self.draw_continue(screen, (box.centerx, box.bottom - 24))
 
     def draw_monster_card(self, game, screen, step):
         """A monster introduction: its walking picture and what it does, over the greyed screen."""
@@ -3146,15 +3179,6 @@ class Game:
         self.selected_mode = "Solo"
         self.selected_difficulty = "Easy"
         self.start_game(tutorial=True)
-
-    def restart_tutorial_for_free_play(self):
-        """Change 196: after the guided waves the tutorial starts again, and the player plays all 10 waves."""
-        self.start_tutorial()
-        guide = self.tutorial
-        for number in range(len(guide.steps)):
-            if guide.steps[number]["kind"] == "free":
-                guide.step_number = number
-        guide.free = True
 
     def start_game(self, tutorial=False):
         """Sets up a new game with the chosen map and difficulty (or the tutorial if tutorial is True)."""
