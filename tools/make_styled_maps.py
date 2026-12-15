@@ -1733,7 +1733,6 @@ def night_meadow():
         m.put(bush(8, 4, x, {"P": (70, 140, 60), "p": (46, 110, 44), "v": (30, 80, 34), "F": (220, 200, 240)}),
               x, y, with_shadow=False)
     # big things: trees round the edges, broken fences along the top, a fallen log
-    m.put(leafy_tree(24, 32, 3, t), 1048, 150)
     m.put(leafy_tree(24, 30, 4, t), 1048, 640)
     m.put(leafy_tree(24, 28, 5, t), 330, 716)
     m.put(broken_fence(t), 330, 92, with_shadow=False)
@@ -1746,21 +1745,21 @@ def night_meadow():
     m.put(from_rows(BROKEN_STONE, t), 620, 96)
     m.put(from_rows(HEADSTONE, t), 790, 96)
     # small things on the grass (towers can be built on top of them)
-    m.put(from_rows(HEADSTONE, t), 1050, 520)
+    m.put(from_rows(HEADSTONE, t), 830, 450)            # (change 219: things moved off the new path)
     m.put(from_rows(CROSS, t), 70, 480)
     m.put(from_rows(SKULL, t), 215, 470, with_shadow=False)
-    for (x, y, rows) in [(380, 520, BONE), (560, 382, BONE_2), (520, 250, BONE), (1050, 420, BONE_2),
+    for (x, y, rows) in [(380, 520, BONE), (560, 382, BONE_2), (520, 250, BONE), (600, 520, BONE_2),
                          (70, 300, BONE), (680, 650, BONE_2), (420, 660, BONE)]:
         m.put(from_rows(rows, t), x, y, with_shadow=False)
-    for (x, y) in [(600, 300), (1040, 230), (300, 400), (760, 650)]:
+    for (x, y) in [(600, 300), (985, 300), (300, 440), (760, 650)]:
         m.put(from_rows(MUSHROOMS, t), x, y)
     for (x, y) in [(500, 470), (70, 200)]:
         m.put(from_rows(STUMP, t), x, y)
-    for (x, y, seed) in [(480, 225, 1), (265, 650, 2), (800, 690, 3), (1050, 330, 4)]:
+    for (x, y, seed) in [(480, 225, 1), (265, 650, 2), (800, 690, 3), (990, 360, 4)]:
         m.put(bush(10, 7, seed, t, True), x, y)
-    for (x, y) in [(185, 520), (620, 480), (880, 370), (950, 620)]:
+    for (x, y) in [(185, 520), (620, 480), (650, 380), (950, 645)]:
         m.put(from_rows(FLOWERS, t), x, y, with_shadow=False)
-    m.put(rock(7, 5, 1, t), 470, 300)
+    m.put(rock(7, 5, 1, t), 520, 300)
     m.put(rock(6, 4, 2, t), 912, 330)
     m.finish([("Map 1 pond", ["pond"])])
 
