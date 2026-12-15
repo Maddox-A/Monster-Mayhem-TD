@@ -2722,8 +2722,13 @@ class Game:
                                             "Close", RED, image_path=os.path.join(titles, "close.png"))
         # Change 216: saving moved out of Settings (it is only for sound, music, help and feedback). There is a SAVE
         # button with a floppy disk in the top bar, and one in the "Are you sure you want to leave?" pop-up
-        self.save_hud_rect = pygame.Rect(WIDTH - 118, 5, 106, 40)
+        # (change 217: both use the stone button picture save.png, like the other buttons)
+        self.save_hud_rect = pygame.Rect(WIDTH - 118, 5, 106, 40)         # the word SAVE and the button
+        self.save_hud_button = Button(WIDTH - 52, 5, 40, 40, "Save", GREY,
+                                      image_path=os.path.join(titles, "save.png"))
         self.quit_save_rect = pygame.Rect(WIDTH // 2 - 215, HEIGHT // 2 + 92, 430, 60)
+        self.quit_save_button = Button(WIDTH // 2 - 195, HEIGHT // 2 + 92, 56, 56, "Save", GREY,
+                                       image_path=os.path.join(titles, "save.png"))
         # Feedback (change 207): the 4th option in Settings, and the announcement that asks for it
         self.feedback_button = pygame.Rect(column_x, top_y + gap * 3, 56, 56)
         self.feedback = FeedbackBox()
@@ -4380,42 +4385,17 @@ class Game:
         elif self.state == "playing" and self.tutorial is not None:
             self.messages.append(FloatingText(WIDTH // 2, 300, "The tutorial can't be saved", YELLOW, 36, 150))
 
-    def draw_floppy_disk(self, rect, bright):
-        """A floppy disk, the classic 'save' picture, fitted inside rect."""
-        size = min(rect.width, rect.height)
-        box = pygame.Rect(0, 0, size, size)
-        box.center = rect.center
-        body = (60, 110, 200)
-        if bright:
-            body = (90, 140, 230)
-        draw_rect(self.canvas, (15, 20, 40), box.inflate(4, 4), border_radius=5)
-        draw_rect(self.canvas, body, box, border_radius=4)
-        unit = size / 10
-        # the metal shutter at the top, with its slot
-        shutter = pygame.Rect(box.x + int(unit * 2), box.y, int(unit * 6), int(unit * 3.4))
-        draw_rect(self.canvas, (205, 210, 220), shutter)
-        draw_rect(self.canvas, (40, 50, 80), (shutter.x + int(unit * 4.2), shutter.y + int(unit * 0.6),
-                                                int(unit * 1.2), int(unit * 2.2)))
-        # the white label at the bottom
-        label = pygame.Rect(box.x + int(unit * 1.5), box.y + int(unit * 5.2), int(unit * 7), int(unit * 4.8))
-        draw_rect(self.canvas, WHITE, label)
-        draw_line(self.canvas, (150, 160, 190), (label.x + int(unit), label.y + int(unit * 1.6)),
-                  (label.right - int(unit), label.y + int(unit * 1.6)), 2)
-        draw_line(self.canvas, (150, 160, 190), (label.x + int(unit), label.y + int(unit * 3.2)),
-                  (label.right - int(unit), label.y + int(unit * 3.2)), 2)
-
     def draw_save_button(self, can_hover):
-        """Change 216: the SAVE button in the top bar - a floppy disk with the word SAVE next to it."""
+        """Change 216: the SAVE button in the top bar - the same stone button as the others (a floppy disk), with
+        the word SAVE next to it. (Change 217: it uses the picture assets/Titles/save.png.)"""
+        self.save_hud_button.draw(self.canvas, can_hover=can_hover)
         over = can_hover and self.save_hud_rect.collidepoint(get_mouse_position())
-        box = self.save_hud_rect
-        draw_rect(self.canvas, (40, 36, 60), box, border_radius=8)
-        border = (170, 170, 220)
+        colour = WHITE
         if over:
-            border = YELLOW
-        draw_rect(self.canvas, border, box, 2, border_radius=8)
-        words = make_pixel_text("SAVE", 24, WHITE)
-        self.canvas.blit(words, (box.x + 10, box.centery - words.get_height() // 2), line_up="left")
-        self.draw_floppy_disk(pygame.Rect(box.right - 36, box.y + 4, 32, 32), over)
+            colour = YELLOW
+        label = make_pixel_text("SAVE", 26, colour)
+        self.canvas.blit(label, (self.save_hud_rect.x, self.save_hud_rect.centery - label.get_height() // 2),
+                         line_up="left")
 
     def open_slot_popup(self, kind):
         self.slot_popup = kind
@@ -4660,14 +4640,13 @@ class Game:
         self.yes_button.draw(self.canvas)
         self.no_button.draw(self.canvas)
         if self.can_save_here():
-            over = self.quit_save_rect.collidepoint(get_mouse_position())
-            colour = (60, 110, 200)
-            if over:
-                colour = (90, 140, 230)
-            draw_pixel_panel(self.canvas, self.quit_save_rect, colour + (255,))
-            self.draw_floppy_disk(pygame.Rect(self.quit_save_rect.x + 18, self.quit_save_rect.y + 10, 40, 40), over)
-            draw_pixel_text(self.canvas, "SAVE MY GAME FIRST", 30, WHITE,
-                            (self.quit_save_rect.centerx + 26, self.quit_save_rect.centery))
+            self.quit_save_button.draw(self.canvas)
+            colour = WHITE
+            if self.quit_save_rect.collidepoint(get_mouse_position()):
+                colour = YELLOW
+            label = make_pixel_text("Save my game first", 36, colour)
+            self.canvas.blit(label, (self.quit_save_button.rect.right + 20,
+                                     self.quit_save_button.rect.centery - label.get_height() // 2), line_up="left")
 
     def draw_settings(self):
         """Darkens the screen and shows the settings panel with a label next to each option."""
