@@ -55,9 +55,9 @@ LOW_H = MAP_H // ART
 SCALE_X = LOW_W / SCREEN_W
 SCALE_Y = LOW_H / SCREEN_H
 
-PATH_STONES = 48        # how wide the stones are (the monsters walk in the middle 44 pixels) - change 218: was 56
+PATH_STONES = 56        # how wide the stones are (the monsters walk in the middle 44 pixels)
 SLAB_LENGTH = 40        # how long each slab is along the path
-BRIDGE_WIDTH = 56       # across the path (a bit wider than the stones) - change 218: was 64
+BRIDGE_WIDTH = 64       # across the path (a bit wider than the stones)
 BRIDGE_OVERHANG = 4     # each bridge reaches this far onto dry land past the river's bank
 JOIN_ROUNDING = 3       # how much the inside corners are rounded where the path meets itself (small-drawing pixels)
 JOIN_RADIUS = 90        # ...within this distance of the place where it meets itself
@@ -1907,12 +1907,8 @@ if len(sys.argv) > 1:
     which = []
     for argument in sys.argv[1:]:
         which.append(int(argument))
-STONES_ON_MAP_1 = 56    # change 223: Night Meadow goes back to the wide stones (56) of the original map, with its round loops
 for number in which:
     print("Map", number, "-", STYLES[number]["name"])
-    PATH_STONES = 48
-    if number == 1:
-        PATH_STONES = STONES_ON_MAP_1
     if number == 1:
         night_meadow()
     elif number == 2:
