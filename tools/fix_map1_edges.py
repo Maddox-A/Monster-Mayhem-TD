@@ -33,6 +33,8 @@ PORTAL_X = 30                   # the middle of the portal (picture x, y) and ho
 PORTAL_Y = 770
 PORTAL_RX = 34
 PORTAL_RY = 92
+NEW_PORTAL_BOX = (0, 490, 110, 150)   # where the round portal is in Map 3's picture (x, y, width, height)
+NEW_PORTAL_AT = (0, 692)        # where its top left goes in Map 1's picture
 FRAME_X = 22                    # the left portal's frame is an oval with this middle and size (picture pixels)
 FRAME_Y = 769
 FRAME_RX = 40
@@ -97,21 +99,37 @@ def make_cover(picture):
     return cover
 
 
-def round_portal_frame(result):
-    """The left portal's dark frame was cut off in a straight line where the old strip was cut out. Anything of the
-    frame outside a round oval is painted over with the grass (or path) just to its right, so the frame is round."""
-    for x in range(36, 66):
-        for y in range(690, 870):
-            distance = ((x - FRAME_X) / FRAME_RX) ** 2 + ((y - FRAME_Y) / FRAME_RY) ** 2
-            if distance > 1.0:
-                colour = result.get_at((66 + x % 6, y))
-                result.set_at((x, y), colour)
+def is_portal_colour(colour):
+    """True for the colours of the portal picture: the green ring, the black hole and the brown frame."""
+    if colour.g - colour.r > 25 and colour.g > colour.b + 25:
+        return True
+    if max(colour.r, colour.g, colour.b) < 48:
+        return True
+    if colour.r > colour.g >= colour.b - 5 and colour.r - colour.b > 22 and colour.r < 150:
+        return True
+    return False
+
+
+def swap_left_portal(result, map_3):
+    """Change 230: takes the start portal out of Map 1 completely (the old one was cut off and had a straight edge)
+    and puts in the round one from Map 3 (Maddox's choice). The old one is covered with the grass (and path) just
+    to its right; the new one is cut out of Map 3's picture (inside an oval, so none of the snow comes with it)."""
+    for x in range(0, 72):
+        for y in range(684, 870):
+            result.set_at((x, y), result.get_at((76, y)))
+    for x in range(NEW_PORTAL_BOX[2]):
+        for y in range(NEW_PORTAL_BOX[3]):
+            across_frame = ((x - 43) / 56) ** 2 + ((y - 77) / 69) ** 2
+            across_ring = ((x - 43) / 44) ** 2 + ((y - 77) / 58) ** 2
+            colour = map_3.get_at((NEW_PORTAL_BOX[0] + x, NEW_PORTAL_BOX[1] + y))
+            if across_ring <= 1.0 or (across_frame <= 1.0 and is_portal_colour(colour)):
+                result.set_at((x, NEW_PORTAL_AT[1] + y), colour)
 
 
 def restore_portals(result, source):
     """The fog removal can darken a portal's green ring, so each portal is put back exactly as it was in the
     original picture (fading out over the last bit, so there is no edge)."""
-    for (centre_x, centre_y, radius_x, radius_y) in [(PORTAL_X, PORTAL_Y, PORTAL_RX, PORTAL_RY), (155, 985, 100, 55)]:
+    for (centre_x, centre_y, radius_x, radius_y) in [(155, 985, 100, 55)]:
         for x in range(max(0, centre_x - radius_x), centre_x + radius_x):
             for y in range(max(0, centre_y - radius_y), min(result.get_height(), centre_y + radius_y)):
                 distance = ((x - centre_x) / radius_x) ** 2 + ((y - centre_y) / radius_y) ** 2
@@ -132,6 +150,6 @@ if __name__ == "__main__":
     result = defog_map.defog(defog_map.defog(source))     # twice, so the fog really is gone
     restore_portals(result, source)
     result.blit(make_cover(result), (0, 0))
-    round_portal_frame(result)
+    swap_left_portal(result, pygame.image.load(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "assets", "Maps", "Map 3.png")).convert())
     pygame.image.save(result, sys.argv[2])
     print("saved", sys.argv[2])

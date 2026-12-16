@@ -420,7 +420,7 @@ TURN_BLEND_FRAMES = 12
 # (centre x, centre y, width, height, "out" = monsters come out / "in" = monsters go in)
 # (change 103: Dusty Dunes and Frozen Falls portals moved down with their maps - heights squashed the same amount)
 PORTALS = {
-    0: [(24, 536, 48, 66, "out"), (129, 689, 84, 29, "in")],        # Night Meadow: left -> bottom
+    0: [(36, 541, 67, 74, "out"), (129, 689, 84, 29, "in")],        # Night Meadow: left -> bottom (change 230: the left portal is the round one from Frozen Falls)
     1: [(25, 243, 45, 76, "out"), (593, 688, 88, 31, "in")],        # Dusty Dunes: left -> bottom
     2: [(278, 148, 59, 62, "out"), (36, 397, 67, 74, "in")],      # Frozen Falls: top -> right
     3: [(705, 150, 48, 70, "out"), (26, 548, 48, 66, "in")],        # The tutorial map: top -> bottom left
