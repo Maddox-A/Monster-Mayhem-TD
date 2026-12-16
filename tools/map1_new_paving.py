@@ -44,6 +44,12 @@ SCALE_X = 1536 / 1280           # screen pixels -> map pixels
 SCALE_Y = 1024 / 720
 # The two portals, as ellipses (middle x, middle y, half the width, half the height) in map pixels
 PORTAL_AREAS = [(43, 769, 56, 69), (155, 995, 92, 42)]
+HALF_WIDTH = 27                 # change 233: every stretch of path is made this wide on each side of its middle line
+                                # (screen pixels), so the lanes, the loops and the joins are all the same width
+GROW = 2                        # ...but it may only grow this many art pixels past where the old paving was, so the
+                                # grass gaps beside the loops stay
+SMOOTH_RADIUS = 2               # the edges are smoothed over this many art pixels (a "majority vote" of the pixels round)
+PORTAL_KEEP = [(36, 541, 80), (129, 689, 80)]   # near each portal (x, y, distance in screen pixels) the old shape is kept
 NOTHING = 0                     # the kinds of pixel found in the old picture
 STONE_LIKE = 1
 BROWN_LIKE = 2
@@ -347,6 +353,154 @@ def fill_notches(styled_map, buckets, grid, layer):
         if len(to_fill) == 0:
             break
     print("   notches filled in the", layer, "layer:", total, "art pixels")
+
+
+def centre_the_line(styled_map, stones):
+    """Change 233: the path's middle line (from settings.py) is a few pixels off the middle of the painted lanes in
+    places, which made the new, evenly wide paving jog sideways. Here every point of the line is moved sideways to
+    the middle of the old stones across it (not at the wide joins), and the sideways moves are averaged along the
+    line so it stays smooth."""
+    count = len(styled_map.line)
+    offsets = []
+    for i in range(count):
+        px, py = styled_map.line[i]
+        ux, uy = styled_map.directions[i]
+        nx = -uy
+        ny = ux
+        offset = None
+        if (int(px * SCALE_X), int(py * SCALE_Y)) in stones:
+            low = 0
+            while low > -45 and (int((px + nx * (low - 1)) * SCALE_X), int((py + ny * (low - 1)) * SCALE_Y)) in stones:
+                low = low - 1
+            high = 0
+            while high < 45 and (int((px + nx * (high + 1)) * SCALE_X), int((py + ny * (high + 1)) * SCALE_Y)) in stones:
+                high = high + 1
+            if high - low <= 66 and low > -45 and high < 45:
+                offset = (low + high) / 2
+        offsets.append(offset)
+    moved = []
+    for i in range(count):
+        total = 0.0
+        number = 0
+        for j in range(max(0, i - 20), min(count, i + 21)):
+            if offsets[j] is not None:
+                total = total + offsets[j]
+                number = number + 1
+        average = 0.0
+        if number >= 8:
+            average = total / number
+        moved.append(average)
+    for i in range(count):
+        px, py = styled_map.line[i]
+        ux, uy = styled_map.directions[i]
+        styled_map.line[i] = (px - uy * moved[i], py + ux * moved[i])
+    biggest = 0.0
+    for value in moved:
+        biggest = max(biggest, abs(value))
+    print("   middle line centred on the old paving (biggest move", round(biggest, 1), "screen pixels)")
+
+
+def near_a_portal(sx, sy):
+    """True if a screen position is close to one of the portals (the old shape is kept there)."""
+    for (px, py, reach) in PORTAL_KEEP:
+        if math.hypot(sx - px, sy - py) < reach:
+            return True
+    return False
+
+
+def regularise_footprint(styled_map, buckets, grid):
+    """Change 233: makes the paving the same width everywhere and smooths its edges.
+    1. A stone art pixel is kept (or added) if it is within HALF_WIDTH screen pixels of the path's middle line AND
+       within GROW art pixels of where the old paving was - so the lanes and loops all get the same width, the
+       wide blobs at the joins are trimmed, and the grass gaps beside the loops stay.
+    2. The edge is smoothed: each art pixel becomes stone if most of the art pixels round it are stone.
+    3. The dark earth is drawn again, one art pixel round the outside of the stones.
+    Near the portals the old shape is left alone."""
+    columns = len(grid)
+    rows = len(grid[0])
+    old_stone = []
+    for ax in range(columns):
+        column = []
+        for ay in range(rows):
+            column.append(grid[ax][ay] == "stone")
+        old_stone.append(column)
+    keep = []
+    for ax in range(columns):
+        column = []
+        for ay in range(rows):
+            sx, sy = styled.to_screen(ax + 0.5, ay + 0.5)
+            column.append(near_a_portal(sx, sy))
+        keep.append(column)
+    # 1. the right width
+    stone = []
+    for ax in range(columns):
+        column = []
+        for ay in range(rows):
+            result = False
+            if not keep[ax][ay]:
+                near_old = False
+                for dx in range(-GROW, GROW + 1):
+                    for dy in range(-GROW, GROW + 1):
+                        nx = ax + dx
+                        ny = ay + dy
+                        if dx * dx + dy * dy <= GROW * GROW + 1 and 0 <= nx < columns and 0 <= ny < rows:
+                            if old_stone[nx][ny]:
+                                near_old = True
+                if near_old:
+                    sx, sy = styled.to_screen(ax + 0.5, ay + 0.5)
+                    i = nearest_line_point(styled_map, buckets, sx, sy)
+                    distance = math.hypot(sx - styled_map.line[i][0], sy - styled_map.line[i][1])
+                    if distance <= HALF_WIDTH:
+                        result = True
+            else:
+                result = old_stone[ax][ay]
+            column.append(result)
+        stone.append(column)
+    # 2. smooth the edges
+    for repeat in range(2):
+        smoothed = []
+        for ax in range(columns):
+            column = []
+            for ay in range(rows):
+                if keep[ax][ay]:
+                    column.append(stone[ax][ay])
+                    continue
+                inside = 0
+                total = 0
+                for dx in range(-SMOOTH_RADIUS, SMOOTH_RADIUS + 1):
+                    for dy in range(-SMOOTH_RADIUS, SMOOTH_RADIUS + 1):
+                        nx = ax + dx
+                        ny = ay + dy
+                        if dx * dx + dy * dy <= SMOOTH_RADIUS * SMOOTH_RADIUS + 1:
+                            total = total + 1
+                            if 0 <= nx < columns and 0 <= ny < rows and stone[nx][ny]:
+                                inside = inside + 1
+                column.append(inside * 2 > total)
+            smoothed.append(column)
+        stone = smoothed
+    # 3. write it back, with the dark earth one art pixel round the stones
+    changed = 0
+    for ax in range(columns):
+        for ay in range(rows):
+            if keep[ax][ay]:
+                continue
+            before = grid[ax][ay]
+            if stone[ax][ay]:
+                grid[ax][ay] = "stone"
+            else:
+                beside_stone = False
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+                    nx = ax + dx
+                    ny = ay + dy
+                    if 0 <= nx < columns and 0 <= ny < rows and stone[nx][ny]:
+                        beside_stone = True
+                if beside_stone:
+                    grid[ax][ay] = "earth"
+                else:
+                    grid[ax][ay] = None
+            if grid[ax][ay] != before:
+                changed = changed + 1
+    print("   width and edges tidied (change 233):", changed, "art pixels changed")
 
 
 def tidy_earth(grid):
@@ -654,11 +808,13 @@ def new_picture(picture):
     stones = find_stones(styled_map, kinds, width, height)
     print("   stone pixels found:", len(stones))
     fill_small_holes(stones, width, height)
+    centre_the_line(styled_map, stones)
     edge = find_brown_edge(picture, stones, kinds, width, height)
     print("   brown edge pixels found:", len(edge))
     grid = make_art_grid(stones, edge, width, height)
     buckets = make_buckets(styled_map)
     fill_notches(styled_map, buckets, grid, "stone")
+    regularise_footprint(styled_map, buckets, grid)
     tidy_earth(grid)
     fill_notches(styled_map, buckets, grid, "edge")
     numbers = number_the_slabs(styled_map, grid)
