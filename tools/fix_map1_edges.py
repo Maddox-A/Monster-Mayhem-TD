@@ -33,6 +33,10 @@ PORTAL_X = 30                   # the middle of the portal (picture x, y) and ho
 PORTAL_Y = 770
 PORTAL_RX = 34
 PORTAL_RY = 92
+FRAME_X = 22                    # the left portal's frame is an oval with this middle and size (picture pixels)
+FRAME_Y = 769
+FRAME_RX = 40
+FRAME_RY = 73
 GRASS_FROM = 70                 # the grass is copied from picture x 70 to 112
 GRASS_TO = 112
 
@@ -62,7 +66,7 @@ def make_cover(picture):
             # beside the bottom portal (picture y below COVER_BOTTOM) the grass is only a thin strip
             width_here = COVER_WIDTH
             if y > COVER_BOTTOM:
-                width_here = 70
+                width_here = 76
             across = 1.0
             if x > width_here - FADE:
                 across = max(0.0, (width_here - x) / FADE)
@@ -84,7 +88,24 @@ def make_cover(picture):
                         down = down * max(0.0, (distance - 1.0) / 0.2)
             colour = cover.get_at((x, y))
             cover.set_at((x, y), (colour.r, colour.g, colour.b, int(255 * across * down)))
+    # below COVER_BOTTOM the picture has a leftover brown piece of the bottom portal's frame, so the grass is the
+    # last clean row (picture y COVER_BOTTOM) copied downwards
+    for y in range(COVER_BOTTOM + 1, height):
+        for x in range(COVER_WIDTH):
+            clean = cover.get_at((x, COVER_BOTTOM))
+            cover.set_at((x, y), (clean.r, clean.g, clean.b, cover.get_at((x, y)).a))
     return cover
+
+
+def round_portal_frame(result):
+    """The left portal's dark frame was cut off in a straight line where the old strip was cut out. Anything of the
+    frame outside a round oval is painted over with the grass (or path) just to its right, so the frame is round."""
+    for x in range(36, 66):
+        for y in range(690, 870):
+            distance = ((x - FRAME_X) / FRAME_RX) ** 2 + ((y - FRAME_Y) / FRAME_RY) ** 2
+            if distance > 1.0:
+                colour = result.get_at((66 + x % 6, y))
+                result.set_at((x, y), colour)
 
 
 def restore_portals(result, source):
@@ -111,5 +132,6 @@ if __name__ == "__main__":
     result = defog_map.defog(defog_map.defog(source))     # twice, so the fog really is gone
     restore_portals(result, source)
     result.blit(make_cover(result), (0, 0))
+    round_portal_frame(result)
     pygame.image.save(result, sys.argv[2])
     print("saved", sys.argv[2])
