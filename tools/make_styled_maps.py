@@ -1900,19 +1900,20 @@ def draw_cliff(m):
         m.blocked.set_at((x, y), (255, 255, 255, 255))         # (no towers on the cliff)
 
 
-pygame.init()
-pygame.display.set_mode((1, 1))
-which = [1, 2, 3]
-if len(sys.argv) > 1:
-    which = []
-    for argument in sys.argv[1:]:
-        which.append(int(argument))
-for number in which:
-    print("Map", number, "-", STYLES[number]["name"])
-    if number == 1:
-        night_meadow()
-    elif number == 2:
-        dusty_dunes()
-    elif number == 3:
-        frozen_falls()
-print("done")
+if __name__ == "__main__":      # (so other tools can import this file without redrawing the maps)
+    pygame.init()
+    pygame.display.set_mode((1, 1))
+    which = [1, 2, 3]
+    if len(sys.argv) > 1:
+        which = []
+        for argument in sys.argv[1:]:
+            which.append(int(argument))
+    for number in which:
+        print("Map", number, "-", STYLES[number]["name"])
+        if number == 1:
+            night_meadow()
+        elif number == 2:
+            dusty_dunes()
+        elif number == 3:
+            frozen_falls()
+    print("done")
