@@ -97,13 +97,13 @@ EXIT_DAMAGE_DIVIDER = 20
 DIFFICULTIES = {
     "Easy":   {"multiplier": 1, "crystals": 300, "reward_rate": 0.5, "health_growth": 1.04,
                "income_base": 100, "income_growth": 11,
-               "ai_think_gap": 180, "ai_choices": 6},
+               "ai_think_gap": 180, "ai_choices": 6, "tower_limit": 30},
     "Medium": {"multiplier": 2, "crystals": 360, "reward_rate": 0.3, "health_growth": 1.035,
                "income_base": 110, "income_growth": 11,
-               "ai_think_gap": 90, "ai_choices": 3},
+               "ai_think_gap": 90, "ai_choices": 3, "tower_limit": 25},
     "Hard":   {"multiplier": 3, "crystals": 400, "reward_rate": 0.27, "health_growth": 1.033,
                "income_base": 140, "income_growth": 14,
-               "ai_think_gap": 30, "ai_choices": 1},
+               "ai_think_gap": 30, "ai_choices": 1, "tower_limit": 20},
 }
 # ----- "vs AI" mode: an AI rival defends its own copy of the map against the same waves -----
 GAME_MODES = ["Solo", "vs AI"]  # chosen on the map screen (only offered by the version of the game with towers)

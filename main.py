@@ -3538,6 +3538,23 @@ class Game:
                 area.center = (centre_x, centre_y)
                 self.ground_mask.erase(pygame.mask.Mask(area.size, fill=True), area.topleft)
 
+    def get_tower_limit(self):
+        """Change 238: the most towers one side may have on the map (depends on the difficulty)."""
+        return DIFFICULTIES[self.selected_difficulty]["tower_limit"]
+
+    def is_tower_limit_reached(self, name, board):
+        """True if the defence is a tower and that side already has as many towers as it is allowed.
+        Spikes and barriers go on the path, so they don't count."""
+        if TOWER_TYPES[name]["placed_on"] == "path":
+            return False
+        return len(board.towers) >= self.get_tower_limit()
+
+    def show_tower_limit_message(self):
+        """Tells the player why a tower can't be built."""
+        mouse = get_mouse_position()
+        words = "Tower limit reached! (" + str(self.get_tower_limit()) + ")"
+        self.messages.append(FloatingText(mouse[0], mouse[1] - 20, words, HEALTH_RED, 22, 60))
+
     def get_menu_rect(self):
         return pygame.Rect(WIDTH - MENU_WIDTH, HUD_HEIGHT, MENU_WIDTH, HEIGHT - HUD_HEIGHT)
 
@@ -3563,6 +3580,8 @@ class Game:
             return False                    # the tutorial only lets you build where it points (change 178)
         if for_player:
             board = self.player
+        if self.is_tower_limit_reached(name, board):
+            return False                    # change 238
         if TOWER_TYPES[name]["placed_on"] == "path":
             radius = PATH_RADIUS
         else:
@@ -3726,6 +3745,8 @@ class Game:
         x = pos[0]
         y = pos[1]
         if not self.can_place(name, x, y):
+            if self.is_tower_limit_reached(name, self.player):
+                self.show_tower_limit_message()
             self.play_sound("nope")
             return
         self.dragging = None
@@ -5352,7 +5373,7 @@ class Game:
             affordable_cards.append(self.crystals >= TOWER_TYPES[name]["cost"])
             if self.get_card_rect(number).collidepoint(mouse) and self.dragging is None:
                 hovered = name
-        what_it_shows = (list(menu_order), affordable_cards, hovered)
+        what_it_shows = (list(menu_order), affordable_cards, hovered, len(self.player.towers))
         if self.build_menu_layer is None or what_it_shows != self.build_menu_shows:
             self.build_menu_layer = make_layer(self.canvas, (panel.width, panel.height))
             self.draw_build_menu_cards(self.build_menu_layer, panel, hovered)
@@ -5366,7 +5387,12 @@ class Game:
         """Draws the side menu (its background and a card for each defence) on its layer. The layer's top left corner
         is the menu's top left corner (panel), so everything is moved by -panel.x, -panel.y."""
         layer.fill((30, 30, 30, 225))
-        draw_text(layer, "Defences", 34, WHITE, (panel.width // 2, 22))
+        # change 238: the heading shows how many towers are built, out of the most allowed
+        count_colour = WHITE
+        if len(self.player.towers) >= self.get_tower_limit():
+            count_colour = (255, 90, 90)
+        words = "Towers " + str(len(self.player.towers)) + "/" + str(self.get_tower_limit())
+        draw_pixel_text(layer, words, 26, count_colour, (panel.width // 2, 22))
         menu_order = self.get_menu_order()
         for number in range(len(menu_order)):
             name = menu_order[number]
@@ -6095,6 +6121,10 @@ class Game:
         """1-8: picks up that defence (the same as clicking its card) - then click on the map to build it.
         Validation: only defences in the loadout (change 150), and only if it can be afforded."""
         if name not in self.get_menu_order():
+            return
+        if self.is_tower_limit_reached(name, self.player):
+            self.show_tower_limit_message()
+            self.play_sound("nope")
             return
         if self.crystals >= TOWER_TYPES[name]["cost"]:
             self.dragging = name
