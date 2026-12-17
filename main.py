@@ -3072,7 +3072,7 @@ class Game:
             return
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             for number in range(len(self.abilities)):
-                if self.abilities[number].rect.collidepoint(event.pos):
+                if self.dragging is None and self.abilities[number].rect.collidepoint(event.pos):
                     self.use_ability(number)
                     return
             if self.aiming:
@@ -3635,8 +3635,8 @@ class Game:
             for monster_name in self.spawn_buttons:
                 if area.colliderect(self.spawn_buttons[monster_name].rect):
                     return True
-        if area.colliderect(self.get_ability_area()):
-            return True                 # not under the hero power buttons
+        # (Change 239: towers CAN be built where the hero power buttons are - the buttons hide while a defence
+        # is being held, so the player can see the ground and click on it)
         # (Change 145: towers CAN go under the next-wave panel now - it fades away when you need to see them)
         return False
 
@@ -6226,6 +6226,8 @@ class Game:
         draw_pixel_text(self.canvas, "BOSS", 22, WHITE, bar.center)
 
     def draw_abilities(self):
+        if self.dragging is not None:
+            return                          # change 239: hidden while a defence is being placed
         mouse = get_mouse_position()
         for number in range(len(self.abilities)):
             ability = self.abilities[number]
