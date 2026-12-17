@@ -49,7 +49,7 @@ HALF_WIDTH = 27                 # change 233: every stretch of path is made this
 GROW = 2                        # ...but it may only grow this many art pixels past where the old paving was, so the
                                 # grass gaps beside the loops stay
 SMOOTH_RADIUS = 2               # the edges are smoothed over this many art pixels (a "majority vote" of the pixels round)
-PORTAL_KEEP = [(36, 541, 80), (129, 689, 80)]   # near each portal (x, y, distance in screen pixels) the old shape is kept
+PORTAL_KEEP = []                # change 236: no part keeps its old shape now (it was thin beside the portals)
 OUTLINE = 5                     # change 234: how thick the smooth dark outline is (map pixels)
 LOOPS = [(302, 274, 110, 64), (803, 460, 109, 62)]  # change 235: each loop's middle (x, y) and half size (screen pixels)
 LOOP_INSIDE = 22                # how far the paving reaches from the middle line on the inside of a loop...
@@ -417,7 +417,7 @@ def straighten_the_straights(styled_map):
             going_straight = i < count and abs(styled_map.directions[i][axis]) > 0.99
             if going_straight:
                 continue
-            if i - start >= 60:                         # at least 120 screen pixels long
+            if i - start >= 40:                         # at least 80 screen pixels long
                 across = 1 - axis
                 values = []
                 for j in range(start, i):
@@ -527,6 +527,10 @@ def regularise_footprint(styled_map, buckets, grid, straight):
                 sx, sy = styled.to_screen(ax + 0.5, ay + 0.5)
                 i = nearest_line_point(styled_map, buckets, sx, sy)
                 distance = math.hypot(sx - styled_map.line[i][0], sy - styled_map.line[i][1])
+                if sx < styled_map.line[0][0] + 30 and abs(sy - styled_map.line[0][1]) <= HALF_WIDTH:
+                    distance = abs(sy - styled_map.line[0][1])      # the path runs off the left edge at the start, not rounded
+                    i = 0
+                    near_old = True                                 # (most of the old stones are hidden by the portal there)
                 if distance <= reach_from_line(styled_map.line[i], sx, sy):
                     if near_old or i in straight:       # on a straight stretch the width alone decides
                         result = True
@@ -898,6 +902,24 @@ def fill_colours_outwards(small, grid, edge_colour):
     return filled
 
 
+def on_a_portal(x, y, picture):
+    """True if a map pixel is really part of a portal's picture (its frame, ring or hole), so the paving must go
+    behind it. (Change 236: before, the whole oval round each portal was left alone, which made the path look thin
+    where it meets the portals.)"""
+    colour = picture.get_at((x, y))
+    portal_colour = (colour.r > colour.g >= colour.b - 5 and colour.r - colour.b > 22 or
+                     colour.g - colour.r > 25 or max(colour.r, colour.g, colour.b) < 48)
+    # the start portal (on the left)
+    if ((x - 43) / 44) ** 2 + ((y - 769) / 58) ** 2 <= 1.0:
+        return True
+    if ((x - 43) / 56) ** 2 + ((y - 769) / 69) ** 2 <= 1.0 and portal_colour:
+        return True
+    # the exit portal (at the bottom)
+    if ((x - 155) / 92) ** 2 + ((y - 995) / 42) ** 2 <= 1.0:
+        return y >= 975 or portal_colour
+    return False
+
+
 def put_it_together(picture, small, grid, stones, edge):
     """The final picture: the new paving with a smooth dark outline round it (never on a portal), and any pixels of
     the old path left outside it covered with the nearest grass. Everything else is left exactly as it was.
@@ -926,7 +948,7 @@ def put_it_together(picture, small, grid, stones, edge):
     leftovers = []
     for y in range(height):
         for x in range(width):
-            if portal_pixel(x, y, stones):
+            if on_a_portal(x, y, picture):
                 continue
             alpha = layer.get_at((x, y)).a
             if alpha > 0:
