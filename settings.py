@@ -263,7 +263,7 @@ DEFAULT_PATH = [(0, 360), (1280, 360)]
 
 # ----- Testing tools -----
 # Off in the real game (main.py). dev_mode.py turns them on: the spawn-a-monster buttons and the test keys
-# (C = +500 crystals, N = next wave, H = full health)
+# (X = +500 crystals, N = next wave, H = full health)
 TEST_BUTTONS = False
 # The spawn buttons go in a row along the bottom left: one for each monster in MONSTER_TYPES
 SPAWN_BUTTON_X = 14             # where the first button starts

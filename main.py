@@ -2100,7 +2100,7 @@ class Tutorial:
                                          "Buy the first one now. (SELL gives back 70%, T changes its target.)"],
                       ["upgrade"])
         self.add_info(steps, ["CONTROLS:  1-8 pick a defence   Space start wave   F fast forward",
-                              "P pause   T change what a tower aims at   H help   Esc menu",
+                              "P pause   T change what a tower aims at   C controls   Esc menu",
                               "Q / W / E hero powers.  Right click cancels.",
                               "A number on a card turns RED when you can't afford it."], [])
         self.add_info(steps, ["SAVE: this button (top right) saves your game in one of 3 slots, so you",
@@ -2351,7 +2351,7 @@ class Tutorial:
                 return False                    # (dropping the tower - can_place decides if it is allowed)
             game.play_sound("nope")
             return True
-        if event.type == pygame.KEYDOWN and event.key == pygame.K_h:
+        if event.type == pygame.KEYDOWN and event.key == pygame.K_c:
             return False                        # the controls screen can be opened at any time (change 200)
         if event.type == pygame.KEYDOWN:
             if self.is_info_step(step):
@@ -2712,8 +2712,8 @@ class Game:
         self.music_off_button = Button(column_x, top_y + gap, 56, 56, "Music: Off", BLUE,
                                        image_path=os.path.join(titles, "music_off.png"))
 
-        # Help button, and the controls screen that opens when it's clicked (or when H is pressed)
-        self.help_button = Button(column_x, top_y + gap * 2, 56, 56, "Help", BLUE,
+        # Help button, and the controls screen that opens when it's clicked (or when C is pressed)
+        self.help_button = Button(column_x, top_y + gap * 2, 56, 56, "Controls", BLUE,
                                   image_path=os.path.join(titles, "help.png"))
         self.show_help = False
         self.keyboard_help = KeyboardHelp()
@@ -2939,7 +2939,7 @@ class Game:
             if self.show_help:
                 if self.help_close_button.is_clicked(event):
                     self.show_help = False
-                elif event.type == pygame.KEYDOWN and event.key in [pygame.K_ESCAPE, pygame.K_h]:
+                elif event.type == pygame.KEYDOWN and event.key in [pygame.K_ESCAPE, pygame.K_c]:
                     self.show_help = False
                 continue
 
@@ -3103,12 +3103,12 @@ class Game:
 
     def handle_key(self, key):
         """A key press during the game. Returns True if the key did something.
-        Space = start the wave, F = fast forward, H = controls, D = damage numbers on/off, T = what the chosen
+        Space = start the wave, F = fast forward, C = controls, D = damage numbers on/off, T = what the chosen
         tower aims at, Q W E = hero powers, 1-8 = pick up a defence."""
         if key == pygame.K_f:
             self.next_speed()
             return True
-        if key == pygame.K_h:
+        if key == pygame.K_c:
             self.show_help = True               # the controls screen (change 200) - the game waits
             self.help_timer = 0
             self.dragging = None
@@ -3128,7 +3128,7 @@ class Game:
         if TEST_BUTTONS and key == pygame.K_n:
             self.skip_to_next_wave()                # TEST KEY
             return True
-        if TEST_BUTTONS and key == pygame.K_c:
+        if TEST_BUTTONS and key == pygame.K_x:
             self.crystals = self.crystals + 500     # TEST KEY
             return True
         ability_keys = [pygame.K_q, pygame.K_w, pygame.K_e]
@@ -5355,9 +5355,9 @@ class Game:
         count = str(len(self.save_data["achievements"])) + "/" + str(len(ACHIEVEMENTS))
         draw_pixel_text(self.canvas, count, 22, YELLOW, (850, 25))
         if TEST_BUTTONS:
-            draw_pixel_text(self.canvas, "DEV: C +500  N next wave  H health", 18, (255, 140, 140), (1000, 25))
+            draw_pixel_text(self.canvas, "DEV: X +500  N next wave  H health", 18, (255, 140, 140), (1000, 25))
         else:
-            draw_pixel_text(self.canvas, "H Help   P Pause   Esc Menu", 20, (210, 210, 210), (985, 25))
+            draw_pixel_text(self.canvas, "C Controls   P Pause   Esc Menu", 20, (210, 210, 210), (985, 25))
 
     def draw_build_menu(self):
         """The side menu of defences. Change 192: it is drawn on its own layer, which is only drawn again when
@@ -6408,13 +6408,13 @@ class Game:
         self.canvas.blit(text, text.get_rect(center=box.center))
 
     def draw_help_card(self):
-        """A short reminder at the start of a game that H shows the controls (change 200)."""
+        """A short reminder at the start of a game that C shows the controls (change 200)."""
         if self.help_timer <= 0:
             return
         alpha = 255
         if self.help_timer < 30:
             alpha = int(255 * self.help_timer / 30)
-        draw_pixel_text(self.canvas, "Press H to see the controls", 32, YELLOW,
+        draw_pixel_text(self.canvas, "Press C to see the controls", 32, YELLOW,
                         ((WIDTH - MENU_WIDTH) // 2, HUD_HEIGHT + 24), alpha)
 
     def get_stars(self):

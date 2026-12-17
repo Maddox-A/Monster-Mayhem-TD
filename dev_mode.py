@@ -2,7 +2,7 @@
 # DEVELOPER MODE - for testing only (not part of the game players get).
 # Runs the real game from main.py with the testing tools switched on:
 #   - a row of spawn buttons along the bottom (Grunt, Tank, Flyer, Splitter, Runner, Boss)
-#   - C = +500 crystals, N = skip to the next wave, H = full health
+#   - X = +500 crystals, N = skip to the next wave, H = full health
 #   - the frames per second (FPS) in the top left corner, to check the game runs smoothly
 # Run this file instead of main.py.
 

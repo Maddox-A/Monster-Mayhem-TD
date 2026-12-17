@@ -235,7 +235,7 @@ CONTROL_NOTES = [
     ("D", "D", (20, 444, 230, 68), ["D", "Damage numbers"], [(555, 412), (555, 419), (262, 419), (262, 478),
                                                            (250, 478)]),
     ("F", "F", (230, 588, 250, 68), ["F", "Fast forward"], [(623, 412), (623, 487), (355, 487), (355, 588)]),
-    ("H", "H", (1058, 440, 204, 68), ["H", "This screen"], [(759, 412), (759, 419), (1044, 419), (1044, 474),
+    ("C", "C", (1058, 440, 204, 68), ["C", "This screen"], [(589, 426), (589, 419), (1044, 419), (1044, 474),
                                                           (1058, 474)]),
     ("Space", "Space", (505, 588, 280, 68), ["Space", "Start the next wave"], [(645, 548), (645, 588)])]
 
@@ -273,7 +273,7 @@ class KeyboardHelp:
             self.draw_line_to_box(surface, corners)
             self.draw_note(surface, pygame.Rect(box), words)
         self.draw_mouse(surface)
-        draw_pixel_text(surface, "Press H or Esc to go back", 28, (190, 190, 225), (WIDTH // 2, 694))
+        draw_pixel_text(surface, "Press C or Esc to go back", 28, (190, 190, 225), (WIDTH // 2, 694))
 
     def draw_key(self, surface, name, rect, used):
         if used:
