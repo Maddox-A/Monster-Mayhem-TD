@@ -50,6 +50,7 @@ GROW = 2                        # ...but it may only grow this many art pixels p
                                 # grass gaps beside the loops stay
 SMOOTH_RADIUS = 2               # the edges are smoothed over this many art pixels (a "majority vote" of the pixels round)
 PORTAL_KEEP = [(36, 541, 80), (129, 689, 80)]   # near each portal (x, y, distance in screen pixels) the old shape is kept
+OUTLINE = 5                     # change 234: how thick the smooth dark outline is (map pixels)
 NOTHING = 0                     # the kinds of pixel found in the old picture
 STONE_LIKE = 1
 BROWN_LIKE = 2
@@ -400,6 +401,53 @@ def centre_the_line(styled_map, stones):
     print("   middle line centred on the old paving (biggest move", round(biggest, 1), "screen pixels)")
 
 
+def straighten_the_straights(styled_map):
+    """Change 234: on every long straight stretch of the path the middle line is made perfectly straight (level or
+    upright), so the paving's edges there are straight lines with no wobbles. It eases back into the curves at each end.
+    Returns the set of line points that are on a straight stretch."""
+    straight = set()
+    count = len(styled_map.line)
+    for axis in [0, 1]:                                 # 0: level stretches, 1: upright stretches
+        start = 0
+        for i in range(count + 1):
+            going_straight = i < count and abs(styled_map.directions[i][axis]) > 0.99
+            if going_straight:
+                continue
+            if i - start >= 60:                         # at least 120 screen pixels long
+                across = 1 - axis
+                values = []
+                for j in range(start, i):
+                    values.append(styled_map.line[j][across])
+                values.sort()
+                middle = values[len(values) // 2]
+                for j in range(start, i):
+                    blend = min(1.0, min(j - start, i - 1 - j) / 12)
+                    point = [styled_map.line[j][0], styled_map.line[j][1]]
+                    point[across] = point[across] * (1 - blend) + middle * blend
+                    styled_map.line[j] = (point[0], point[1])
+                    if blend >= 0.5:
+                        straight.add(j)
+            start = i + 1
+    print("   straight stretches: ", len(straight), "line points made perfectly straight")
+    return straight
+
+
+def another_stretch_is_near(styled_map, buckets, i, sx, sy):
+    """True if a different stretch of the path (not the one point i is on) passes close to (sx, sy): there is a
+    narrow grass gap to look after there."""
+    bx = int(sx // 16)
+    by = int(sy // 16)
+    for kx in range(bx - 3, bx + 4):
+        for ky in range(by - 3, by + 4):
+            if (kx, ky) not in buckets:
+                continue
+            for j in buckets[(kx, ky)]:
+                if abs(j - i) > 80:
+                    if math.hypot(sx - styled_map.line[j][0], sy - styled_map.line[j][1]) < 48:
+                        return True
+    return False
+
+
 def near_a_portal(sx, sy):
     """True if a screen position is close to one of the portals (the old shape is kept there)."""
     for (px, py, reach) in PORTAL_KEEP:
@@ -408,7 +456,7 @@ def near_a_portal(sx, sy):
     return False
 
 
-def regularise_footprint(styled_map, buckets, grid):
+def regularise_footprint(styled_map, buckets, grid, straight):
     """Change 233: makes the paving the same width everywhere and smooths its edges.
     1. A stone art pixel is kept (or added) if it is within HALF_WIDTH screen pixels of the path's middle line AND
        within GROW art pixels of where the old paving was - so the lanes and loops all get the same width, the
@@ -446,12 +494,14 @@ def regularise_footprint(styled_map, buckets, grid):
                         if dx * dx + dy * dy <= GROW * GROW + 1 and 0 <= nx < columns and 0 <= ny < rows:
                             if old_stone[nx][ny]:
                                 near_old = True
-                if near_old:
-                    sx, sy = styled.to_screen(ax + 0.5, ay + 0.5)
-                    i = nearest_line_point(styled_map, buckets, sx, sy)
-                    distance = math.hypot(sx - styled_map.line[i][0], sy - styled_map.line[i][1])
-                    if distance <= HALF_WIDTH:
+                sx, sy = styled.to_screen(ax + 0.5, ay + 0.5)
+                i = nearest_line_point(styled_map, buckets, sx, sy)
+                distance = math.hypot(sx - styled_map.line[i][0], sy - styled_map.line[i][1])
+                if distance <= HALF_WIDTH:
+                    if near_old:
                         result = True
+                    elif i in straight and not another_stretch_is_near(styled_map, buckets, i, sx, sy):
+                        result = True                   # on a lone straight stretch the width alone decides
             else:
                 result = old_stone[ax][ay]
             column.append(result)
@@ -769,25 +819,91 @@ def nearest_grass(picture, x, y, untouchable):
     return picture.get_at((x, y))
 
 
+def smooth_stone_mask(grid):
+    """Change 234: the shape of the stones at twice the map's size, with smooth curved edges instead of 4 pixel
+    steps. Each art pixel gets the average of the art pixels round it (the middle one counting most), that is
+    stretched up smoothly, and everything more than half stone is stone."""
+    columns = len(grid)
+    rows = len(grid[0])
+    field = pygame.Surface((columns, rows))
+    for ax in range(columns):
+        for ay in range(rows):
+            total = 0
+            for (dx, weight_x) in [(-3, 1), (-2, 3), (-1, 6), (0, 8), (1, 6), (2, 3), (3, 1)]:
+                for (dy, weight_y) in [(-3, 1), (-2, 3), (-1, 6), (0, 8), (1, 6), (2, 3), (3, 1)]:
+                    nx = ax + dx
+                    ny = ay + dy
+                    if 0 <= nx < columns and 0 <= ny < rows and grid[nx][ny] == "stone":
+                        total = total + weight_x * weight_y
+            value = total * 255 // 784
+            field.set_at((ax, ay), (value, value, value))
+    big = pygame.transform.smoothscale(field, (columns * ART * 2, rows * ART * 2))
+    return pygame.mask.from_threshold(big, (255, 255, 255), (128, 128, 128, 255))
+
+
+def fill_colours_outwards(small, grid, edge_colour):
+    """A copy of the paving drawing where every stone colour is spread 2 art pixels outwards (and over the dark line
+    drawn on a stone's own edge), so the smooth shape always has stone colour to show right up to its edge."""
+    columns = len(grid)
+    rows = len(grid[0])
+    colours = {}
+    for ax in range(columns):
+        for ay in range(rows):
+            if grid[ax][ay] == "stone":
+                colour = small.get_at((ax, ay))
+                if (colour.r, colour.g, colour.b) != edge_colour:
+                    colours[(ax, ay)] = colour
+    for repeat in range(3):
+        added = {}
+        for (ax, ay) in colours:
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+                spot = (ax + dx, ay + dy)
+                if spot not in colours and 0 <= spot[0] < columns and 0 <= spot[1] < rows:
+                    added[spot] = colours[(ax, ay)]
+        for spot in added:
+            colours[spot] = added[spot]
+    filled = pygame.Surface((columns, rows))
+    filled.fill(edge_colour)
+    for spot in colours:
+        filled.set_at(spot, colours[spot])
+    return filled
+
+
 def put_it_together(picture, small, grid, stones, edge):
-    """The final picture: the new paving where the art grid says stone or earth (but never on a portal), and any
-    pixels of the old path left outside it covered with the nearest grass. Everything else is left exactly as it was.
+    """The final picture: the new paving with a smooth dark outline round it (never on a portal), and any pixels of
+    the old path left outside it covered with the nearest grass. Everything else is left exactly as it was.
     Returns the new picture."""
     width, height = picture.get_size()
+    edge_colour = styled.STYLES[1]["stone_edge"]
+    stone_mask = smooth_stone_mask(grid)
+    # the outline: the stone shape made OUTLINE pixels fatter (worked out at twice the size)
+    reach = OUTLINE * 2
+    disc_surface = pygame.Surface((reach * 2 + 1, reach * 2 + 1), pygame.SRCALPHA)
+    pygame.draw.circle(disc_surface, (255, 255, 255, 255), (reach, reach), reach)
+    disc = pygame.mask.from_surface(disc_surface)
+    fat_mask = pygame.mask.Mask((width * 2, height * 2))
+    stone_mask.convolve(disc, fat_mask, (-reach, -reach))
+    # draw it at twice the size, then shrink it smoothly: that softens the edges (anti-aliasing)
+    colours = pygame.transform.scale(fill_colours_outwards(small, grid, edge_colour), (width * 2, height * 2))
+    colours = colours.convert_alpha()
+    layer = pygame.Surface((width * 2, height * 2), pygame.SRCALPHA)
+    layer.fill((edge_colour[0], edge_colour[1], edge_colour[2], 0))
+    fat_mask.to_surface(layer, setcolor=(edge_colour[0], edge_colour[1], edge_colour[2], 255), unsetcolor=None)
+    stone_mask.to_surface(layer, setsurface=colours, unsetcolor=None)
+    layer = pygame.transform.smoothscale(layer, (width, height))
     result = picture.copy()
-    big = pygame.transform.scale(small, (width, height))
-    leftovers = []
+    # first put grass wherever the old path was (or the new edge is see-through), then lay the new paving on top
     paved = set()
+    leftovers = []
     for y in range(height):
         for x in range(width):
             if portal_pixel(x, y, stones):
                 continue
-            if grid[x // ART][y // ART] is not None:
-                result.set_at((x, y), big.get_at((x, y)))
+            alpha = layer.get_at((x, y)).a
+            if alpha > 0:
                 paved.add((x, y))
-            elif (x, y) in stones or (x, y) in edge:
+            if alpha < 255 and ((x, y) in stones or (x, y) in edge):
                 leftovers.append((x, y))
-    # the pixels that must not be copied from: the old path (stone and brown edge) and the new paving
     untouchable = set(paved)
     for pixel in stones:
         untouchable.add(pixel)
@@ -795,6 +911,12 @@ def put_it_together(picture, small, grid, stones, edge):
         untouchable.add(pixel)
     for (x, y) in leftovers:
         result.set_at((x, y), nearest_grass(picture, x, y, untouchable))
+    for (x, y) in paved:
+        new = layer.get_at((x, y))
+        old = result.get_at((x, y))
+        share = new.a / 255
+        result.set_at((x, y), (int(new.r * share + old.r * (1 - share)), int(new.g * share + old.g * (1 - share)),
+                               int(new.b * share + old.b * (1 - share))))
     print("   paved", len(paved), "pixels, covered", len(leftovers), "left-over pixels with grass")
     return result
 
@@ -809,12 +931,13 @@ def new_picture(picture):
     print("   stone pixels found:", len(stones))
     fill_small_holes(stones, width, height)
     centre_the_line(styled_map, stones)
+    straight = straighten_the_straights(styled_map)
     edge = find_brown_edge(picture, stones, kinds, width, height)
     print("   brown edge pixels found:", len(edge))
     grid = make_art_grid(stones, edge, width, height)
     buckets = make_buckets(styled_map)
     fill_notches(styled_map, buckets, grid, "stone")
-    regularise_footprint(styled_map, buckets, grid)
+    regularise_footprint(styled_map, buckets, grid, straight)
     tidy_earth(grid)
     fill_notches(styled_map, buckets, grid, "edge")
     numbers = number_the_slabs(styled_map, grid)
