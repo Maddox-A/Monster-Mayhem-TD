@@ -649,7 +649,7 @@ SPIKE_USES = 10                 # spikes disappear after 10 monsters
 # change 139). A monster is hurt by every spike it walks over, so 5 overlapping spikes do 5 spikes' damage (and
 # each of them uses up 1 of its uses).
 SPIKE_TOUCH_DISTANCE = 26       # a monster this close to a spike's middle is standing on it
-BARRIER_HEALTH = 300
+BARRIER_HEALTH = 600             # change 237: buffed (was 300), so it holds monsters back twice as long
 # Change 183: the barrier doesn't hurt monsters (change 180 was undone). When monsters attack it, it rattles and
 # shows claw slashes and sparks (from whichever side they hit it) for this many frames.
 BARRIER_HIT_FRAMES = 12
