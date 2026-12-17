@@ -3511,6 +3511,15 @@ class Game:
         else:
             self.ground_mask = pygame.mask.Mask((WIDTH, HEIGHT), fill=True)    # unknown map: anywhere
 
+        # Change 242: small patches that didn't match (a tuft, a pebble, a shadow) are ground too, so a spot that
+        # looks clear doesn't show up red. Only patches too small to matter are filled: the big ones (rocks, trees,
+        # cliffs) stay blocked.
+        not_ground = self.ground_mask.copy()
+        not_ground.invert()
+        for patch in not_ground.connected_components():
+            if patch.count() < SMALL_PATCH:
+                self.ground_mask.draw(patch, (0, 0))
+
         # The strip of ground right next to the path is in the path's shadow (darker), so it doesn't match the
         # ground colours - it always counts as ground, so towers can be built right up against the path
         side_ring = self.make_path_mask(PATH_WIDTH + PATH_SIDE_RING * 2)

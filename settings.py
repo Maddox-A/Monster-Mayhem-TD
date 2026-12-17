@@ -662,23 +662,24 @@ BARRIER_FLAT_SCALE = 1.3        # the flat barrier picture (up/down paths) is dr
 # can be from it and still count)
 GROUND_TOLERANCE = (22, 22, 22, 255)
 GROUND_COLOURS = {
-    0: [((66, 78, 30), GROUND_TOLERANCE), ((54, 66, 30), GROUND_TOLERANCE),          # Night Meadow: grass
-        ((42, 54, 30), GROUND_TOLERANCE), ((54, 54, 30), GROUND_TOLERANCE),          #   (change 195: measured
-        ((30, 42, 30), GROUND_TOLERANCE), ((42, 42, 30), GROUND_TOLERANCE),          #   from the redrawn map)
-        ((78, 90, 30), GROUND_TOLERANCE), ((66, 66, 30), GROUND_TOLERANCE)],
-    1: [((126, 90, 54), GROUND_TOLERANCE), ((138, 102, 54), GROUND_TOLERANCE),      # Dusty Dunes: sand
-        ((150, 114, 66), GROUND_TOLERANCE), ((114, 78, 42), GROUND_TOLERANCE),       #   (change 195: measured
-        ((138, 90, 54), GROUND_TOLERANCE), ((126, 90, 42), GROUND_TOLERANCE),        #   from the redrawn map)
-        ((162, 126, 66), GROUND_TOLERANCE)],
-    2: [((78, 90, 126), GROUND_TOLERANCE), ((90, 102, 138), GROUND_TOLERANCE),      # Frozen Falls: snow
-        ((66, 78, 114), GROUND_TOLERANCE), ((102, 114, 150), GROUND_TOLERANCE),      #   (change 195: measured
-        ((78, 90, 114), GROUND_TOLERANCE), ((90, 102, 126), GROUND_TOLERANCE),       #   from the redrawn map)
-        ((78, 78, 114), GROUND_TOLERANCE), ((102, 114, 138), GROUND_TOLERANCE)],
+    0: [((84, 96, 36), GROUND_TOLERANCE), ((60, 72, 24), GROUND_TOLERANCE),          # Night Meadow: grass
+        ((60, 60, 24), GROUND_TOLERANCE), ((48, 60, 24), GROUND_TOLERANCE),          #   (darker grass)
+        ((72, 72, 24), GROUND_TOLERANCE), ((96, 108, 36), GROUND_TOLERANCE),
+        ((100, 120, 54), GROUND_TOLERANCE)],                                         #   (lighter grass)
+    1: [((144, 108, 60), GROUND_TOLERANCE), ((132, 96, 60), GROUND_TOLERANCE),       # Dusty Dunes: sand
+        ((156, 120, 72), GROUND_TOLERANCE), ((120, 84, 48), GROUND_TOLERANCE),       #   (darker sand by the path)
+        ((168, 120, 72), GROUND_TOLERANCE), ((168, 132, 72), GROUND_TOLERANCE),
+        ((178, 135, 80), GROUND_TOLERANCE)],                                         #   (lighter sand)
+    2: [((96, 108, 144), GROUND_TOLERANCE), ((84, 96, 120), GROUND_TOLERANCE),       # Frozen Falls: snow
+        ((96, 108, 132), GROUND_TOLERANCE), ((72, 84, 108), GROUND_TOLERANCE),       #   (snow in the shade)
+        ((108, 120, 156), GROUND_TOLERANCE), ((120, 132, 156), GROUND_TOLERANCE),
+        ((138, 146, 168), GROUND_TOLERANCE)],                                        #   (lighter snow)
     3: [((48, 48, 24), GROUND_TOLERANCE), ((60, 60, 36), GROUND_TOLERANCE),         # The tutorial map: dead grass
         ((72, 72, 36), GROUND_TOLERANCE), ((60, 48, 36), GROUND_TOLERANCE)],         #   (and bare earth)
 }
 # The path is worked out from the monsters' waypoints (not its colour), so it is exactly where they walk
 PATH_WIDTH = 44                 # how wide the stone path is (spikes and barriers go inside this)
+SMALL_PATCH = 1800              # change 242: patches of non-ground smaller than this (pixels) can be built on
 PATH_CLEARANCE = 2              # towers can go right up to the path (just 2 pixels away from its edge)
 PATH_SIDE_RING = 18             # the ground this far out from the edge of the path always counts as buildable
                                 # (it is in the path's shadow, so its colour is darker than the rest of the ground)
