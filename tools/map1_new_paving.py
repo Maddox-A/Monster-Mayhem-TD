@@ -51,6 +51,10 @@ GROW = 2                        # ...but it may only grow this many art pixels p
 SMOOTH_RADIUS = 2               # the edges are smoothed over this many art pixels (a "majority vote" of the pixels round)
 PORTAL_KEEP = [(36, 541, 80), (129, 689, 80)]   # near each portal (x, y, distance in screen pixels) the old shape is kept
 OUTLINE = 5                     # change 234: how thick the smooth dark outline is (map pixels)
+LOOPS = [(302, 274, 110, 64), (803, 460, 109, 62)]  # change 235: each loop's middle (x, y) and half size (screen pixels)
+LOOP_INSIDE = 22                # how far the paving reaches from the middle line on the inside of a loop...
+LOOP_OUTSIDE = 31               # ...and on the outside
+SMALLEST_HOLE = 150             # change 235: grass patches shut in by stones smaller than this (art pixels) are filled
 NOTHING = 0                     # the kinds of pixel found in the old picture
 STONE_LIKE = 1
 BROWN_LIKE = 2
@@ -432,20 +436,46 @@ def straighten_the_straights(styled_map):
     return straight
 
 
-def another_stretch_is_near(styled_map, buckets, i, sx, sy):
-    """True if a different stretch of the path (not the one point i is on) passes close to (sx, sy): there is a
-    narrow grass gap to look after there."""
-    bx = int(sx // 16)
-    by = int(sy // 16)
-    for kx in range(bx - 3, bx + 4):
-        for ky in range(by - 3, by + 4):
-            if (kx, ky) not in buckets:
+def reach_from_line(point, sx, sy):
+    """How far (screen pixels) the paving may reach from the path's middle line at (sx, sy), where point is the
+    nearest bit of the middle line. Normally HALF_WIDTH. Round the two loops (change 235) it reaches less far on the
+    inside and further on the outside, so the grass in the middle of each loop is bigger and the paving stays the
+    same width. (The monsters walk in the middle 44 pixels, so they are still on the stones.)"""
+    for (middle_x, middle_y, half_w, half_h) in LOOPS:
+        ring = ((point[0] - middle_x) / half_w) ** 2 + ((point[1] - middle_y) / half_h) ** 2
+        if ring <= 1.3:
+            here = ((sx - middle_x) / half_w) ** 2 + ((sy - middle_y) / half_h) ** 2
+            if here < ring:
+                return LOOP_INSIDE
+            return LOOP_OUTSIDE
+    return HALF_WIDTH
+
+
+def fill_little_islands(stone):
+    """Change 235: a tiny patch of grass completely shut in by stones (what is left of a thin gap) is filled with
+    stone, because it looks like a mistake. The big grass middles of the loops are far bigger than SMALLEST_HOLE."""
+    columns = len(stone)
+    rows = len(stone[0])
+    seen = set()
+    for ax in range(columns):
+        for ay in range(rows):
+            if stone[ax][ay] or (ax, ay) in seen:
                 continue
-            for j in buckets[(kx, ky)]:
-                if abs(j - i) > 80:
-                    if math.hypot(sx - styled_map.line[j][0], sy - styled_map.line[j][1]) < 48:
-                        return True
-    return False
+            patch = [(ax, ay)]
+            seen.add((ax, ay))
+            position = 0
+            while position < len(patch):
+                px, py = patch[position]
+                position = position + 1
+                for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)]:
+                    nx = px + dx
+                    ny = py + dy
+                    if 0 <= nx < columns and 0 <= ny < rows and not stone[nx][ny] and (nx, ny) not in seen:
+                        seen.add((nx, ny))
+                        patch.append((nx, ny))
+            if len(patch) < SMALLEST_HOLE:
+                for (px, py) in patch:
+                    stone[px][py] = True
 
 
 def near_a_portal(sx, sy):
@@ -497,11 +527,9 @@ def regularise_footprint(styled_map, buckets, grid, straight):
                 sx, sy = styled.to_screen(ax + 0.5, ay + 0.5)
                 i = nearest_line_point(styled_map, buckets, sx, sy)
                 distance = math.hypot(sx - styled_map.line[i][0], sy - styled_map.line[i][1])
-                if distance <= HALF_WIDTH:
-                    if near_old:
+                if distance <= reach_from_line(styled_map.line[i], sx, sy):
+                    if near_old or i in straight:       # on a straight stretch the width alone decides
                         result = True
-                    elif i in straight and not another_stretch_is_near(styled_map, buckets, i, sx, sy):
-                        result = True                   # on a lone straight stretch the width alone decides
             else:
                 result = old_stone[ax][ay]
             column.append(result)
@@ -528,6 +556,7 @@ def regularise_footprint(styled_map, buckets, grid, straight):
                 column.append(inside * 2 > total)
             smoothed.append(column)
         stone = smoothed
+    fill_little_islands(stone)
     # 3. write it back, with the dark earth one art pixel round the stones
     changed = 0
     for ax in range(columns):
