@@ -2692,7 +2692,7 @@ class Game:
         # Settings panel: each button's text is the label shown next to it
         # (Game speed is not in here - it will be its own feature in the game itself)
         # The panel is just big enough for one column of options, so it looks neat
-        self.settings_rect = pygame.Rect(WIDTH // 2 - 200, HEIGHT // 2 - 190, 400, 380)
+        self.settings_rect = pygame.Rect(WIDTH // 2 - 200, HEIGHT // 2 - 225, 400, 450)
         column_x = self.settings_rect.x + 70
         top_y = self.settings_rect.y + 85
         gap = 72                        # distance from one option to the next
@@ -2733,6 +2733,9 @@ class Game:
         # Feedback (change 207): the 4th option in Settings, and the announcement that asks for it
         self.feedback_button = pygame.Rect(column_x, top_y + gap * 3, 56, 56)
         self.feedback = FeedbackBox()
+        # Change 241: the 5th option in Settings - leave the game (or close it), so Esc isn't the only way
+        self.settings_quit_button = Button(column_x, top_y + gap * 4, 56, 56, "Quit game", RED,
+                                           image_path=os.path.join(titles, "close.png"))
         grunt = self.monster_animations["Grunt"]["right"][0]
         self.announcement = Announcement(pygame.transform.scale_by(grunt, 2))
         self.announced = False          # it is shown once, when the loading screen has finished
@@ -2963,6 +2966,11 @@ class Game:
                         self.music_on = True
                 elif self.help_button.is_clicked(event):
                     self.show_help = True
+                elif self.settings_quit_button.is_clicked(event):
+                    # the same "Are you sure?" pop-up as Esc
+                    self.show_settings = False
+                    self.dragging = None
+                    self.show_quit_popup = True
                 elif (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
                         and self.feedback_button.collidepoint(event.pos)):
                     self.feedback.open()
@@ -4693,7 +4701,11 @@ class Game:
         else:
             music_button = self.music_off_button
 
-        buttons_to_draw = [sound_button, music_button, self.help_button]
+        if self.state == "playing":
+            self.settings_quit_button.text = "Main menu"       # in a game, Yes goes back to the main menu
+        else:
+            self.settings_quit_button.text = "Quit game"
+        buttons_to_draw = [sound_button, music_button, self.help_button, self.settings_quit_button]
 
         # The settings buttons don't react to the mouse while the help panel covers them
         can_hover = not self.show_help
