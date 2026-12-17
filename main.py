@@ -20,6 +20,7 @@ from ai_rival import AIRival    # the computer player for "vs AI" mode
 from effects import *           # particles, floating writing, sounds, hero power buttons...
 from canvas import *            # change 192: the drawing layer - draws the game at the screen's full resolution
 from feedback import *          # change 207: the announcement and the Feedback box
+from intro import Intro         # change 243: the "Watch the intro?" question and the intro cutscene
 
 ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets")
 
@@ -2831,6 +2832,9 @@ class Game:
 
         # ----- Game feel, hero powers and achievements (change 131) -----
         self.sounds = SoundBank()       # every sound effect and the music (made in code - see effects.py)
+        # Change 243: the intro - offered once, when the title screen first appears (see intro.py)
+        self.intro = Intro(self.background, self.menu_background, self.monster_animations, self.tower_pictures,
+                           self.title_img, self.play_sound)
 
         # Pixel-art pictures (made once)
         self.heart_icon = get_art("heart", HEART_ART, ART_PIXEL)
@@ -2888,6 +2892,11 @@ class Game:
             event = convert_mouse_event(event)      # (mouse positions -> game pixels, change 192)
             if event.type == pygame.QUIT:
                 self.quit()
+
+            # Change 243: while the intro is showing, it gets every click and key
+            if self.intro.showing:
+                self.intro.handle_event(event)
+                continue
 
             # While the announcement or the feedback box is showing, nothing else gets the clicks and keys
             if self.announcement.showing:
@@ -3808,7 +3817,17 @@ class Game:
         self.canvas.blit(self.old_screen, (0, 0))
 
     def update(self):
-        if not self.announced and self.state == "menu":     # the loading screen has just finished
+        # Change 243: the intro is offered once, when the title screen first appears
+        if not self.intro.done and not self.intro.showing and self.state == "menu":
+            self.intro.start()
+        if self.intro.showing:
+            self.intro.update()
+        if self.intro.has_just_finished():
+            # (ended or skipped) its last picture fades out over the title screen
+            self.old_screen = self.canvas.copy()
+            self.screen_fade_left = SCREEN_FADE_FRAMES
+        if (not self.announced and self.state == "menu"     # the loading screen has just finished,
+                and self.intro.done and self.screen_fade_left == 0):     # (change 243: and the intro too)
             self.announced = True
             self.announcement.showing = True
         if self.announcement.showing:
@@ -3976,14 +3995,15 @@ class Game:
     # ----- Drawing each screen -----
     def draw(self):
         global mouse_hidden, mouse_blocker
-        mouse_hidden = self.announcement.showing or self.feedback.showing
+        mouse_hidden = self.announcement.showing or self.feedback.showing or self.intro.showing
         mouse_blocker = self.is_mouse_blocked
         if self.state == "loading":
             self.draw_loading()
         elif self.state == "fading":
             self.draw_fade()
         elif self.state == "menu":
-            self.draw_menu()
+            if not self.intro.covers_screen():        # (change 243: the intro's cutscene covers it)
+                self.draw_menu()
         elif self.state == "night_falling":
             self.draw_night_falling()
         elif self.state == "main_menu":
@@ -4022,6 +4042,8 @@ class Game:
             self.feedback.draw(self.canvas)
         if self.announcement.showing:
             self.announcement.draw(self.canvas)
+        if self.intro.showing:
+            self.intro.draw(self.canvas)      # change 243: on top of everything
 
     def get_title_x(self):
         """Works out where the logo is: slides in from the left, waits in the middle,
@@ -5907,7 +5929,8 @@ class Game:
 
     def update_music(self):
         """The music plays (on every screen after the loading screen) while Music is switched on."""
-        playing = self.music_on and self.state != "loading" and self.state != "fading"
+        playing = (self.music_on and self.state != "loading" and self.state != "fading"
+                   and self.intro.done)        # change 243: the music starts after the intro
         self.sounds.set_music(playing)
         wave_layers = 0
         support_layers = 0
