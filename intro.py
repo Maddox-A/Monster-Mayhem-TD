@@ -49,9 +49,9 @@ TOWER_RANGE_LEFT = 300          # the tower only shoots monsters to the right of
 FRONT_GROUND = 650              # the feet of the monsters at the front
 BACK_GROUND = 604               # the feet of the smaller monsters further away
 SKY_HEIGHT = 250                # how high the Flyers fly
-HOUSE_GROUND = 634
+HOUSE_GROUND = 608           # (change 245: the houses stand a little further back than the people, so people don't cover the windows)
 PEOPLE_GROUND = 646
-TOWER_X = 640
+TOWER_X = 450
 TOWER_GROUND = 656
 MIDDLE_GROUND = 638             # the feet of the monsters just behind the front ones
 BACK_ROW_SIZE = 0.6             # the monsters further away are drawn this much smaller...
@@ -188,8 +188,8 @@ PERSON_LOOKS = [
 ]
 # The people: [look number, x, stroll from x, stroll to x, frames after FLEE_START that they run, run speed]
 PEOPLE = [
-    [0, 780, 750, 830, 0, 2.6], [1, 905, 905, 905, 14, 2.9], [2, 990, 960, 1040, 6, 2.4],
-    [3, 1100, 1100, 1100, 22, 3.1], [4, 1190, 1160, 1230, 30, 2.2],
+    [0, 690, 680, 720, 0, 2.6], [1, 810, 810, 810, 14, 2.9], [2, 915, 895, 925, 6, 2.4],
+    [3, 1010, 1010, 1010, 22, 3.1], [4, 1215, 1195, 1235, 30, 2.2],
 ]
 
 HOUSE_COLOURS = [
@@ -206,9 +206,9 @@ HOUSE_COLOURS = [
 # The houses: [colours number, wall width (art pixels), wall height (art pixels), x of the middle,
 #              window columns, door column, frames after FLEE_START that the lights go out]
 HOUSES = [
-    [0, 22, 14, 800, [3, 15], 10, 30],
-    [1, 28, 17, 1020, [3, 11, 21], 17, 75],
-    [2, 20, 13, 1195, [12], 4, 120],
+    [0, 22, 14, 610, [3, 15], 10, 30],
+    [1, 28, 17, 860, [3, 11, 21], 17, 75],
+    [2, 20, 13, 1100, [12], 4, 120],
 ]
 
 LAMP_ROWS = [
@@ -232,7 +232,7 @@ RUIN_HEIGHTS = [6, 8, 26, 27, 27, 28, 28, 27, 26, 27, 25, 22, 18, 12, 7, 5, 4, 4
 # (rows are counted up from the ground)
 RUIN_HOLES = [[6, 8, 13, 19], [3, 5, 0, 7], [26, 28, 14, 21]]
 RUIN_COLOURS = {"A": (84, 80, 98), "a": (50, 46, 62), "M": (58, 84, 54), "m": (40, 60, 40)}
-RUIN_X = 400                    # the middle of the ruins
+RUIN_X = 300                    # the middle of the ruins
 RUIN_GROUND = 612
 
 EYE_ROWS = ["R...R"]
@@ -980,7 +980,7 @@ class Intro:
         lamp_dusk = make_pixel_picture(LAMP_ROWS, LAMP_COLOURS, INTRO_PIXEL)
         lamp_lit = make_pixel_picture(LAMP_ROWS, night_colours, INTRO_PIXEL)
         lamp_dark = make_pixel_picture(swap_letter(LAMP_ROWS, "Y", "N"), night_colours, INTRO_PIXEL)
-        self.lamp = IntroBuilding(lamp_dusk, lamp_lit, lamp_dark, 900, PEOPLE_GROUND - 2, [(round(2.5 * INTRO_PIXEL), round(3.5 * INTRO_PIXEL))],
+        self.lamp = IntroBuilding(lamp_dusk, lamp_lit, lamp_dark, 745, PEOPLE_GROUND - 2, [(round(2.5 * INTRO_PIXEL), round(3.5 * INTRO_PIXEL))],
                                   FLEE_START + 50, None)
         self.ruins = make_pixel_picture(make_ruin_rows(), RUIN_COLOURS, INTRO_PIXEL)
         # The mist that rolls in over the far-away monsters at night
