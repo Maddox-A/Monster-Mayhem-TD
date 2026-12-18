@@ -35,7 +35,12 @@ SKIP_LOCK_FRAMES = 20           # the cutscene can't be skipped for this long (s
 CHOICE_POP_FRAMES = 14          # the question box slides up into place
 LETTER_FRAMES = 2               # each letter of the story writing takes this many frames to appear
 CAPTION_FADE_FRAMES = 15        # the story writing fades out over this many frames
-INTRO_PIXEL = 4                 # size (game pixels) of one "art pixel" in the people, houses, ruins and lamp
+INTRO_PIXEL = 7                 # size (game pixels) of one "art pixel" in the people, houses, ruins and lamp
+                                # (change 244: it was 4 - the people looked like ants next to the trees)
+SUN_PIXEL = 4                   # size of one art pixel in the sun (the sun stays the same size)
+SIZE_UP = INTRO_PIXEL / 4       # how much bigger than before the town is (smoke, glows and the "!" use it)
+HORDE_SCALE = 1.7               # the monsters are drawn this many times bigger than in the game
+TOWER_SCALE = 1.9               # and so is the tower
 MIX_STRIPS = 6                 # while night falls, the background is mixed one strip at a time (see mix_background)
 TOWER_RELOAD = 22               # frames between the tower's shots
 TOWER_RANGE_LEFT = 300          # the tower only shoots monsters to the right of this
@@ -46,7 +51,7 @@ BACK_GROUND = 604               # the feet of the smaller monsters further away
 SKY_HEIGHT = 250                # how high the Flyers fly
 HOUSE_GROUND = 634
 PEOPLE_GROUND = 646
-TOWER_X = 780
+TOWER_X = 640
 TOWER_GROUND = 656
 MIDDLE_GROUND = 638             # the feet of the monsters just behind the front ones
 BACK_ROW_SIZE = 0.6             # the monsters further away are drawn this much smaller...
@@ -183,8 +188,8 @@ PERSON_LOOKS = [
 ]
 # The people: [look number, x, stroll from x, stroll to x, frames after FLEE_START that they run, run speed]
 PEOPLE = [
-    [0, 905, 880, 960, 0, 2.6], [1, 1010, 1010, 1010, 14, 2.9], [2, 1075, 1040, 1130, 6, 2.4],
-    [3, 1170, 1170, 1170, 22, 3.1], [4, 1225, 1190, 1250, 30, 2.2],
+    [0, 780, 750, 830, 0, 2.6], [1, 905, 905, 905, 14, 2.9], [2, 990, 960, 1040, 6, 2.4],
+    [3, 1100, 1100, 1100, 22, 3.1], [4, 1190, 1160, 1230, 30, 2.2],
 ]
 
 HOUSE_COLOURS = [
@@ -201,9 +206,9 @@ HOUSE_COLOURS = [
 # The houses: [colours number, wall width (art pixels), wall height (art pixels), x of the middle,
 #              window columns, door column, frames after FLEE_START that the lights go out]
 HOUSES = [
-    [0, 22, 14, 905, [3, 15], 10, 30],
-    [1, 28, 17, 1060, [3, 11, 21], 17, 75],
-    [2, 20, 13, 1200, [12], 4, 120],
+    [0, 22, 14, 800, [3, 15], 10, 30],
+    [1, 28, 17, 1020, [3, 11, 21], 17, 75],
+    [2, 20, 13, 1195, [12], 4, 120],
 ]
 
 LAMP_ROWS = [
@@ -227,7 +232,7 @@ RUIN_HEIGHTS = [6, 8, 26, 27, 27, 28, 28, 27, 26, 27, 25, 22, 18, 12, 7, 5, 4, 4
 # (rows are counted up from the ground)
 RUIN_HOLES = [[6, 8, 13, 19], [3, 5, 0, 7], [26, 28, 14, 21]]
 RUIN_COLOURS = {"A": (84, 80, 98), "a": (50, 46, 62), "M": (58, 84, 54), "m": (40, 60, 40)}
-RUIN_X = 430                    # the middle of the ruins
+RUIN_X = 400                    # the middle of the ruins
 RUIN_GROUND = 612
 
 EYE_ROWS = ["R...R"]
@@ -737,9 +742,9 @@ class IntroBuilding:
             return
         for puff in range(5):
             age = (frame + puff * 24) % 120             # 0 = just out of the chimney, 119 = gone
-            x = self.rect.x + self.chimney[0] + 4 * math.sin((frame + puff * 30) * 0.05) + age * 0.18
-            y = self.rect.y + self.chimney[1] - 6 - age * 0.45
-            size = 6 + (age // 30) * 2
+            x = self.rect.x + self.chimney[0] + 4 * SIZE_UP * math.sin((frame + puff * 30) * 0.05) + age * 0.18 * SIZE_UP
+            y = self.rect.y + self.chimney[1] - 6 * SIZE_UP - age * 0.45 * SIZE_UP
+            size = round((6 + (age // 30) * 2) * SIZE_UP)
             alpha = int(110 * (1 - age / 120))
             fill_see_through(canvas, (96, 90, 106, alpha), (round(x - size / 2), round(y - size / 2), size, size))
 
@@ -750,8 +755,13 @@ class IntroTower:
 
     def __init__(self, tower_picture, rifle_picture, x, ground_y):
         """tower_picture: the watchtower. rifle_picture: the rifle pointing LEFT (or None if it is missing)."""
-        self.tower_picture = tower_picture
+        # (change 244: the tower and its rifle are drawn TOWER_SCALE times bigger, so every measurement is too)
+        self.tower_picture = resize_picture(tower_picture, (tower_picture.get_width() * TOWER_SCALE,
+                                                           tower_picture.get_height() * TOWER_SCALE), True)
         self.rifle_picture = rifle_picture
+        if rifle_picture is not None:
+            self.rifle_picture = resize_picture(rifle_picture, (rifle_picture.get_width() * TOWER_SCALE,
+                                                               rifle_picture.get_height() * TOWER_SCALE), True)
         self.x = x
         self.ground_y = ground_y
         self.shadow = None              # the soft shadow under it (the Intro gives it the game's one)
@@ -762,7 +772,7 @@ class IntroTower:
 
     def get_pivot(self):
         """The point the rifle turns round (high up on the tower, like in the game)."""
-        return (self.x, self.ground_y - SNIPER_RIFLE_HEIGHT)
+        return (self.x, self.ground_y - SNIPER_RIFLE_HEIGHT * TOWER_SCALE)
 
     def aim_at(self, point):
         """Turns the rifle a little way towards point each frame (so it swings round smoothly)."""
@@ -783,8 +793,8 @@ class IntroTower:
         """The end of the rifle's barrel (where the shots come out)."""
         pivot = self.get_pivot()
         angle = math.radians(self.turn + 180)
-        x = pivot[0] + math.cos(angle) * SNIPER_BARREL_LENGTH
-        y = pivot[1] - math.sin(angle) * SNIPER_BARREL_LENGTH
+        x = pivot[0] + math.cos(angle) * SNIPER_BARREL_LENGTH * TOWER_SCALE
+        y = pivot[1] - math.sin(angle) * SNIPER_BARREL_LENGTH * TOWER_SCALE
         return (x, y)
 
     def update(self):
@@ -806,8 +816,8 @@ class IntroTower:
             return
         if self.shadow is not None:
             canvas.blit(self.shadow, self.shadow.get_rect(center=(self.x + 6, self.ground_y + 6)))
-        left = self.x - SNIPER_GROUND_X
-        final_top = self.ground_y - SNIPER_GROUND_Y
+        left = self.x - SNIPER_GROUND_X * TOWER_SCALE
+        final_top = self.ground_y - SNIPER_GROUND_Y * TOWER_SCALE
         top = final_top + full_height - shown
         canvas.blit(picture, (left, top), (0, 0, picture.get_width(), shown))
         if risen >= 1 and self.rifle_picture is not None:
@@ -881,10 +891,10 @@ class Intro:
         self.make_tower(tower_pictures)
         self.make_writing()
         # Glows (drawn with BLEND_RGB_ADD)
-        self.window_glow = make_glow(26, (150, 110, 40))
-        self.lamp_glow = make_glow(46, (150, 120, 50))
+        self.window_glow = make_glow(round(26 * SIZE_UP), (150, 110, 40))
+        self.lamp_glow = make_glow(round(46 * SIZE_UP), (150, 120, 50))
         self.eye_glow = make_glow(14, (120, 20, 10))
-        self.flash_glow = make_glow(30, (255, 220, 140))
+        self.flash_glow = make_glow(round(30 * TOWER_SCALE), (255, 220, 140))
         self.eye_picture = make_pixel_picture(EYE_ROWS, EYE_COLOURS, 3)
         # The buttons on the question box
         self.watch_rect = pygame.Rect(368, 392, 260, 70)
@@ -929,7 +939,7 @@ class Intro:
         pixel-art sun going down behind the bushes."""
         sky = [(96, 70, 140), (170, 100, 150), (255, 150, 105), (190, 110, 105)]
         sun = make_pixel_picture(make_circle_rows(14, "Y", "W"),
-                                 {"Y": (255, 168, 80), "W": (255, 220, 150)}, INTRO_PIXEL)
+                                 {"Y": (255, 168, 80), "W": (255, 220, 150)}, SUN_PIXEL)
         sun_glow = make_glow(110, (110, 60, 30))
         horizon = 540                   # the sun is cut off below this (it is behind the bushes)
         sun_rect = sun.get_rect(center=(640, 512))
@@ -970,7 +980,7 @@ class Intro:
         lamp_dusk = make_pixel_picture(LAMP_ROWS, LAMP_COLOURS, INTRO_PIXEL)
         lamp_lit = make_pixel_picture(LAMP_ROWS, night_colours, INTRO_PIXEL)
         lamp_dark = make_pixel_picture(swap_letter(LAMP_ROWS, "Y", "N"), night_colours, INTRO_PIXEL)
-        self.lamp = IntroBuilding(lamp_dusk, lamp_lit, lamp_dark, 985, PEOPLE_GROUND - 2, [(10, 14)],
+        self.lamp = IntroBuilding(lamp_dusk, lamp_lit, lamp_dark, 900, PEOPLE_GROUND - 2, [(round(2.5 * INTRO_PIXEL), round(3.5 * INTRO_PIXEL))],
                                   FLEE_START + 50, None)
         self.ruins = make_pixel_picture(make_ruin_rows(), RUIN_COLOURS, INTRO_PIXEL)
         # The mist that rolls in over the far-away monsters at night
@@ -1009,9 +1019,9 @@ class Intro:
             if name in monster_animations:
                 animations = monster_animations[name]
                 if isinstance(animations, dict) and "right" in animations and animations["right"]:
-                    self.front_frames[name] = make_shaded_frames(animations["right"], 1, HORDE_SHADE)
+                    self.front_frames[name] = make_shaded_frames(animations["right"], HORDE_SCALE, HORDE_SHADE)
                     if name != "Boss" and name != "Flyer":
-                        self.back_frames[name] = make_shaded_frames(animations["right"], BACK_ROW_SIZE,
+                        self.back_frames[name] = make_shaded_frames(animations["right"], BACK_ROW_SIZE * HORDE_SCALE,
                                                                     BACK_ROW_SHADE)
                         self.back_strides[name] = self.get_stride(name, self.back_frames[name])
         self.back_row = []
@@ -1057,7 +1067,9 @@ class Intro:
             rifle = sniper["rifle_left"]
         self.tower = IntroTower(sniper["tower"], rifle, TOWER_X, TOWER_GROUND)
         if "shadow" in sniper:
-            self.tower.shadow = sniper["shadow"]
+            shadow = sniper["shadow"]
+            self.tower.shadow = resize_picture(shadow, (shadow.get_width() * TOWER_SCALE,
+                                                        shadow.get_height() * TOWER_SCALE), True)
 
     def make_writing(self):
         """Every piece of writing, made once (in the game's pixel font). The writing that fades has its own copy,
@@ -1071,7 +1083,7 @@ class Intro:
         self.slogan = copy_picture(make_pixel_text("PROTECT THE SURVIVORS", 52, YELLOW))
         self.tip = copy_picture(make_pixel_text("Build towers. Survive the waves. Save as many humans as you can.",
                                                 26, WHITE))
-        self.alarm = make_pixel_text("!", 30, YELLOW)
+        self.alarm = make_pixel_text("!", 44, YELLOW)
         self.texts = {}
         self.texts["question"] = make_pixel_text("WATCH THE INTRO?", 52, YELLOW)
         self.texts["about"] = make_pixel_text("See how the zombie invasion began.", 28, WHITE)
@@ -1211,13 +1223,13 @@ class Intro:
         if frame >= TOWER_START and frame < TOWER_UP:
             self.shake = 2.5
             if frame % 3 == 0:
-                x = TOWER_X + self.random.uniform(-40, 40)
+                x = TOWER_X + self.random.uniform(-40, 40) * TOWER_SCALE
                 self.particles.append(Particle(x, TOWER_GROUND, self.random.uniform(-1.5, 1.5),
                                                self.random.uniform(-2.5, -0.8), (150, 130, 110), 6, 30, 0.08))
         if frame == TOWER_UP:
             self.shake = 6
             for number in range(24):                    # a puff of dust as it locks into place
-                x = TOWER_X + self.random.uniform(-50, 50)
+                x = TOWER_X + self.random.uniform(-50, 50) * TOWER_SCALE
                 self.particles.append(Particle(x, TOWER_GROUND - 4, self.random.uniform(-3, 3),
                                                self.random.uniform(-3, -0.5), (170, 150, 125), 7, 36, 0.1))
         self.update_tower()
@@ -1422,8 +1434,8 @@ class Intro:
         for person in self.people:
             person.draw(canvas, frame, night)
             if frame >= HORDE_START + 20 and frame < FLEE_START + 20:
-                hop = abs(math.sin(frame * 0.2)) * 6        # the "!" bounces over their heads
-                centre = (round(person.x), round(PEOPLE_GROUND - 84 - hop))
+                hop = abs(math.sin(frame * 0.2)) * 6 * SIZE_UP        # the "!" bounces over their heads
+                centre = (round(person.x), round(PEOPLE_GROUND - 16 * INTRO_PIXEL - 20 - hop))
                 canvas.blit(self.alarm, self.alarm.get_rect(center=centre))
         for ghost in self.ghosts:
             ghost.draw(canvas)
