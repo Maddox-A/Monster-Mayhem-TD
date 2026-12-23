@@ -462,7 +462,8 @@ PORTALS = {
     0: [(36, 541, 67, 74, "out"), (129, 689, 84, 29, "in")],        # Night Meadow: left -> bottom (change 230: the left portal is the round one from Frozen Falls)
     1: [(25, 225, 45, 76, "out"), (580, 655, 88, 31, "in")],        # Dusty Dunes: left -> bottom
     2: [(270, 127, 65, 65, "out"), (38, 362, 67, 74, "in")],      # Frozen Falls: top -> right
-    3: [(705, 150, 65, 65, "out"), (37, 536, 67, 74, "in")],        # The tutorial map: top -> bottom left (change 253: the round portal from Maddox's picture)
+    3: [(702, 153, 57, 70, "out"), (38, 534, 57, 70, "in")],        # The tutorial map: top -> bottom left (change 253: the round portal from Maddox's picture;
+    #   change 254: moved to the middle of the bigger portals, and sized to their green holes)
     #   (change 195: the start portal moved up from y 212, and is a tall oval now, not a circle)
 }
 PORTAL_SPARKS = 12              # sparks swirling round each portal
