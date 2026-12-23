@@ -685,6 +685,13 @@ BARRIER_FLAT_SCALE = 1.3        # the flat barrier picture (up/down paths) is dr
 # ground in the shade next to the path and the lighter patches: (colour, how different a pixel's red/green/blue
 # can be from it and still count)
 GROUND_TOLERANCE = (22, 22, 22, 255)
+# Change 248: flat stones that stand in the water but look like good places for a tower. Towers keep away from the
+# water, so these are put back as ground: map number: [(x, y of the middle of the stone), ...]. A tower built on one
+# stands with its middle on the stone (the circle is a little bigger than the stone, so the base fits).
+STONE_SPOTS = {
+    2: [(185, 278), (228, 305), (292, 332), (585, 425), (745, 495), (990, 617)],        # Frozen Falls: stones in the river
+}
+STONE_SPOT_RADIUS = 34          # the size of the circle of ground put back round the middle of each stone (a tower's base is 24)
 GROUND_COLOURS = {
     0: [((84, 96, 36), GROUND_TOLERANCE), ((60, 72, 24), GROUND_TOLERANCE),          # Night Meadow: grass
         ((60, 60, 24), GROUND_TOLERANCE), ((48, 60, 24), GROUND_TOLERANCE),          #   (darker grass)

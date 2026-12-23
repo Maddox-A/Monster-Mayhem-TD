@@ -3552,6 +3552,15 @@ class Game:
             for dx in [-WATER_CLEARANCE, 0, WATER_CLEARANCE]:
                 for dy in [-WATER_CLEARANCE, 0, WATER_CLEARANCE]:
                     self.ground_mask.erase(water_mask, (water.area.x + dx, water.area.y + dy))
+        # Change 248: flat stones in the water that look like good spots are ground again (the path stays clear)
+        if self.selected_map in STONE_SPOTS:
+            for stone in STONE_SPOTS[self.selected_map]:
+                stone_picture = pygame.Surface((STONE_SPOT_RADIUS * 2, STONE_SPOT_RADIUS * 2), pygame.SRCALPHA)
+                pygame.draw.circle(stone_picture, (255, 255, 255, 255), (STONE_SPOT_RADIUS, STONE_SPOT_RADIUS),
+                                   STONE_SPOT_RADIUS)
+                stone_mask = pygame.mask.from_surface(stone_picture)
+                self.ground_mask.draw(stone_mask, (stone[0] - STONE_SPOT_RADIUS, stone[1] - STONE_SPOT_RADIUS))
+            self.ground_mask.erase(self.make_path_mask(PATH_WIDTH + PATH_CLEARANCE * 2), (0, 0))
         # ...or on the things that stand up on the map, like trees and gravestones (change 188: the tutorial map has a
         # picture of where they are - its dead trees are too thin to change the ground's colour, so GROUND_COLOURS
         # alone would let towers be built on them)...
