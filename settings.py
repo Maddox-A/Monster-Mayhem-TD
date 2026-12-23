@@ -92,18 +92,20 @@ EXIT_DAMAGE_DIVIDER = 20
 # Changes 133, 137, 143 and 154-158 were all checked with simulated games (a computer player building on the
 # player's side): one that keeps building must be able to win, and one that stops building at wave 25 (goes
 # AFK, like a tester did on Medium) must lose before wave 50.
+# waves (change 246): how many waves there are to beat - Easy 25, Medium 40, Hard 50 (the first ones of WAVES below;
+# the last wave of a shorter game is always called "Final boss" - it is a wave with a Boss in it)
 # ai_think_gap / ai_choices: how well the AI rival plays ("vs AI" mode) - how many frames between its decisions,
 # and how many of its best ideas it picks from at random (1 = always the best one)
 DIFFICULTIES = {
     "Easy":   {"multiplier": 1, "crystals": 300, "reward_rate": 0.5, "health_growth": 1.04,
                "income_base": 100, "income_growth": 11,
-               "ai_think_gap": 180, "ai_choices": 6, "tower_limit": 30},
+               "ai_think_gap": 180, "ai_choices": 6, "tower_limit": 30, "waves": 25},
     "Medium": {"multiplier": 2, "crystals": 360, "reward_rate": 0.3, "health_growth": 1.035,
                "income_base": 110, "income_growth": 11,
-               "ai_think_gap": 90, "ai_choices": 3, "tower_limit": 25},
+               "ai_think_gap": 90, "ai_choices": 3, "tower_limit": 25, "waves": 40},
     "Hard":   {"multiplier": 3, "crystals": 400, "reward_rate": 0.27, "health_growth": 1.033,
                "income_base": 140, "income_growth": 14,
-               "ai_think_gap": 30, "ai_choices": 1, "tower_limit": 20},
+               "ai_think_gap": 30, "ai_choices": 1, "tower_limit": 20, "waves": 50},
 }
 # ----- "vs AI" mode: an AI rival defends its own copy of the map against the same waves -----
 GAME_MODES = ["Solo", "vs AI"]  # chosen on the map screen (only offered by the version of the game with towers)
@@ -398,6 +400,28 @@ WAVES = [
     (24, 30, 21, 20, 17, 0, ""),    # wave 49
     (20, 20, 15, 15, 15, 1, "Final boss"),    # wave 50
 ]
+def get_wave_list(difficulty):
+    """Change 246: the waves for one difficulty - the first "waves" lines of WAVES (Easy 25, Medium 40, Hard 50).
+    The last wave of every game is the "Final boss" wave (waves 25 and 40 already have a Boss in them, they were
+    called "Mini-boss"). Validation: an unknown difficulty gets all the waves."""
+    count = len(WAVES)
+    if difficulty in DIFFICULTIES:
+        count = DIFFICULTIES[difficulty]["waves"]
+    chosen = []
+    for number in range(count):
+        chosen.append(WAVES[number])
+    last = chosen[count - 1]
+    chosen[count - 1] = last[:len(WAVE_MONSTER_ORDER)] + ("Final boss",)
+    return chosen
+
+
+def get_wave_total(difficulty):
+    """How many waves a game on this difficulty has (50 if the difficulty isn't known)."""
+    if difficulty in DIFFICULTIES:
+        return DIFFICULTIES[difficulty]["waves"]
+    return len(WAVES)
+
+
 # Income: when a wave is over, every side gets crystals to spend on more defences (the bigger waves later on
 # pay more, so you can keep up with them)
 # (change 143: how much is paid is now different for each difficulty - see "income_base" and "income_growth" in

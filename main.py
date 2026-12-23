@@ -1976,7 +1976,8 @@ class WaveManager:
 
     def __init__(self, multiplier, wave_list=None):
         """multiplier: from DIFFICULTIES (1 = Easy, 2 = Medium, 3 = Hard). wave_list: the waves to play
-        (change 178: the tutorial has its own 10 waves) - the normal 50 WAVES if none is given."""
+        (change 178: the tutorial has its own 10 waves) - all 50 WAVES if none is given (change 246: the game gives
+        the waves for its difficulty, see get_wave_list)."""
         if wave_list is None:
             wave_list = WAVES
         self.wave_list = wave_list
@@ -2147,7 +2148,7 @@ class Tutorial:
         self.add_step(steps, "start_wave", ["Start wave 5."], ["wave_button"])
         self.add_step(steps, "wave", ["Watch your defence work."], [])
         self.add_info(steps, ["STARS: beat ALL the waves with 80+ health for 3 stars,",
-                              "40+ health for 2 stars, or less for 1. The real game has 50 waves!"], [])
+                              "40+ health for 2 stars, or less for 1. The real game has 25 to 50 waves!"], [])
         self.add_step(steps, "finish", ["Well done - you know everything now!",
                                         "The tutorial carries on from wave 5: YOU play waves 6 to 10."], [])
         self.add_step(steps, "free", ["Your turn! Build, upgrade and use your powers. Start the waves yourself."], [])
@@ -3226,7 +3227,8 @@ class Game:
             self.waves = WaveManager(DIFFICULTIES[self.selected_difficulty]["multiplier"], TUTORIAL_WAVES)
             self.crystals = TUTORIAL_START_CRYSTALS
         else:
-            self.waves = WaveManager(DIFFICULTIES[self.selected_difficulty]["multiplier"])
+            self.waves = WaveManager(DIFFICULTIES[self.selected_difficulty]["multiplier"],
+                                     get_wave_list(self.selected_difficulty))     # (change 246: Easy 25, Medium 40, Hard 50)
         self.wave_was_running = False   # (so the wave income is paid at the moment a wave ends)
         self.last_paid_wave = 0         # the last wave whose income has been paid (each wave pays only once)
         self.income_message = ""        # e.g. "Wave 3 complete! +130 crystals"
@@ -4381,7 +4383,7 @@ class Game:
         for key in ["wave", "health", "crystals"]:
             if not isinstance(data[key], int) or data[key] < 0:
                 return False
-        if data["wave"] > len(WAVES) or data["health"] > START_HEALTH:
+        if data["wave"] > get_wave_total(data["difficulty"]) or data["health"] > START_HEALTH:
             return False
         if not isinstance(data["towers"], list) or not isinstance(data["spikes"], list):
             return False
@@ -4476,7 +4478,7 @@ class Game:
 
     def describe_slot(self, data):
         """e.g. "Easy - Wave 12/50 - 340 crystals - 100 health" for a saved game."""
-        return (data["difficulty"] + " - Wave " + str(data["wave"]) + "/" + str(len(WAVES)) + " - " +
+        return (data["difficulty"] + " - Wave " + str(data["wave"]) + "/" + str(get_wave_total(data["difficulty"])) + " - " +
                 str(data["crystals"]) + " crystals - " + str(data["health"]) + " health")
 
     def handle_slot_event(self, event):
@@ -5731,7 +5733,7 @@ class Game:
             minutes = entry["seconds"] // 60
             time_text = str(minutes) + ":" + str(entry["seconds"] % 60).zfill(2)
             values = [entry["result"], names[entry["map"]], entry["difficulty"] + " " + entry["mode"].replace("vs AI", "AI"),
-                      str(entry["wave"]) + "/" + str(len(WAVES)), time_text, str(entry["spent"]),
+                      str(entry["wave"]) + "/" + str(get_wave_total(entry["difficulty"])), time_text, str(entry["spent"]),
                       str(entry["earned"]), str(entry["defeated"]), str(entry["stars"]) + "/3"]
             for column in range(len(columns)):
                 if column == 0:
