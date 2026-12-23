@@ -271,7 +271,7 @@ MAP_PATHS = {
         (412, 253), (408, 279), (399, 303), (386, 325), (375, 348), (360, 371),
         (335, 385), (307, 388), (282, 392), (257, 408), (236, 423), (214, 436),
         (191, 447), (165, 463), (138, 479), (117, 492), (96, 505), (70, 522),
-        (52, 528), (38, 518),             # (change 255: ends in the middle of the portal, which moved up)
+        (52, 533), (40, 505),             # (change 256: walks up into the portal, which sits on the path)
     ],
 }
 PATH_SMOOTHING = 3             # how many times the corners of each path are rounded off (0 = sharp corners)
@@ -462,12 +462,14 @@ PORTALS = {
     0: [(36, 541, 67, 74, "out"), (129, 689, 84, 29, "in")],        # Night Meadow: left -> bottom (change 230: the left portal is the round one from Frozen Falls)
     1: [(25, 225, 45, 76, "out"), (580, 655, 88, 31, "in")],        # Dusty Dunes: left -> bottom
     2: [(270, 127, 65, 65, "out"), (38, 362, 67, 74, "in")],      # Frozen Falls: top -> right
-    3: [(702, 153, 57, 70, "out"), (38, 518, 57, 70, "in")],        # The tutorial map: top -> bottom left (change 253: the round portal from Maddox's picture;
+    3: [(702, 153, 57, 70, "out"), (38, 492, 57, 70, "in")],        # The tutorial map: top -> bottom left (change 253: the round portal from Maddox's picture;
     #   change 254: moved to the middle of the bigger portals, and sized to their green holes;
-    #   change 255: the bottom-left one moved up from y 534 so it sits on the path)
+    #   change 255: the bottom-left one moved up from y 534 so it sits on the path; change 256: up again from y 518)
     #   (change 195: the start portal moved up from y 212, and is a tall oval now, not a circle)
 }
 PORTAL_SPARKS = 12              # sparks swirling round each portal
+PORTAL_SMALL_GLOW = [3]         # maps where the game's glow stays inside the hole (on the tutorial map it spread
+                                # onto the grass round the portal and made it look green - change 256)
 PORTAL_GLOW_COLOUR = (90, 255, 90)
 PORTAL_SPARK_COLOURS = [(210, 255, 170), (140, 245, 100), (70, 200, 60)]   # bright -> dark
 

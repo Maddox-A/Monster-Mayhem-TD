@@ -6,6 +6,10 @@
 # the new portal is made big enough to cover the old one completely, so the map's own grass and path stay
 # exactly as they were, and the path runs right up to (and under) the portal's rim. The blue-grey background
 # of Maddox's picture is also cut away properly (before, a little of it was left at the edges).
+# Change 256: the bottom-left portal moved up again so its bottom sits on the middle of the path, and the
+# path now carries on under it (before, the path stopped where the old portal was). The old portal is
+# covered with a copy of the path from three stones further along - the path is straight there, so the
+# copy lines up with the real path and the grass beside it.
 # Usage (from the project folder): python tools/new_maps/swap_map4_portals.py
 import math
 import pygame
@@ -21,15 +25,14 @@ SCALE_X = 1.45
 SCALE_Y = SCALE_X * (1024 / 720) / (1536 / 1280)
 
 # where the new portals go on Map 4 (picture pixels)
-# (change 255: the bottom-left one moved up from y 760 to 736, so it sits where the path comes in)
-TARGETS = [(842, 217), (46, 736)]
+# (change 255: the bottom-left one moved up from y 760 to 736; change 256: up again to 699, so the bottom
+# of its rim (699 + 71 = 770) is on the middle of the path)
+TARGETS = [(842, 217), (46, 699)]
 
-# Moving the bottom-left portal up leaves the bottom of the old portal showing, so that part is covered
-# with the grass just below it (the same grass, so it matches)
+# The old bottom-left portal is covered with a copy of the map from further up the path
 OLD_CENTRE = (46, 761)          # the old portal's middle
 OLD_RADIUS = 58                 # it is about this big (with its shadow)
-PATCH_TOP = 768                 # only the part below this line is covered (the path is above it)
-GRASS_SHIFT = 42                # the grass is copied from this many pixels further down
+PATH_STEP = (126, -87)          # three paving stones further along the path (measured: this lines up best)
 SOFT_EDGE = 6                   # the patch fades in over this many pixels
 
 
@@ -107,12 +110,12 @@ def cut_portal(source):
     return pygame.transform.smoothscale(piece, new_size)
 
 
-def cover_old_bottom(picture):
-    """Covers the bottom of the old bottom-left portal with the grass just below it."""
+def cover_old_portal(picture):
+    """Covers the old bottom-left portal with the path and grass from three stones further along."""
     clean = picture.copy()
     left = OLD_CENTRE[0] - OLD_RADIUS
-    top = PATCH_TOP
-    patch = pygame.Surface((OLD_RADIUS * 2 + 1, OLD_CENTRE[1] + OLD_RADIUS - PATCH_TOP + 1), pygame.SRCALPHA)
+    top = OLD_CENTRE[1] - OLD_RADIUS
+    patch = pygame.Surface((OLD_RADIUS * 2 + 1, OLD_RADIUS * 2 + 1), pygame.SRCALPHA)
     for x in range(patch.get_width()):
         for y in range(patch.get_height()):
             map_x = left + x
@@ -122,13 +125,11 @@ def cover_old_bottom(picture):
             distance = math.sqrt((map_x - OLD_CENTRE[0]) ** 2 + (map_y - OLD_CENTRE[1]) ** 2)
             if distance > OLD_RADIUS:
                 continue
-            # fade in at the top edge and the round edge, so there is no hard line
+            # fade in at the round edge, so there is no hard line
             alpha = 255
             if OLD_RADIUS - distance < SOFT_EDGE:
                 alpha = int(255 * (OLD_RADIUS - distance) / SOFT_EDGE)
-            if y < SOFT_EDGE:
-                alpha = min(alpha, int(255 * y / SOFT_EDGE))
-            colour = clean.get_at((map_x, map_y + GRASS_SHIFT))
+            colour = clean.get_at((map_x + PATH_STEP[0], map_y + PATH_STEP[1]))
             patch.set_at((x, y), (colour[0], colour[1], colour[2], alpha))
     picture.blit(patch, (left, top))
 
@@ -136,7 +137,7 @@ def cover_old_bottom(picture):
 source = pygame.image.load("assets/Originals/Portal picture from Maddox.png")
 map4 = pygame.image.load("assets/Originals/Map 4 (before the change 252).png")     # the picture with Map 4's own portals
 portal = cut_portal(source)
-cover_old_bottom(map4)
+cover_old_portal(map4)
 for centre in TARGETS:
     map4.blit(portal, portal.get_rect(center=centre))
 pygame.image.save(map4, "assets/Maps/Map 4.png")

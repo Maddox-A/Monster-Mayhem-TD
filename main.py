@@ -1813,7 +1813,7 @@ class Spark:
 class PortalEffect:
     """A pulsing green glow and swirling sparks drawn on top of a portal in the map picture."""
 
-    def __init__(self, centre_x, centre_y, width, height, kind):
+    def __init__(self, centre_x, centre_y, width, height, kind, small_glow=False):
         self.centre_x = centre_x
         self.centre_y = centre_y
         self.half_width = width / 2
@@ -1826,7 +1826,11 @@ class PortalEffect:
             for step in range(random.randint(0, 60)):
                 spark.update()
             self.sparks.append(spark)
-        self.glow = self.make_glow(width * 2, height * 2)
+        if small_glow:
+            # the glow is only as big as the hole, so it does not spread onto the ground (change 256)
+            self.glow = self.make_glow(width * 1.2, height * 1.2)
+        else:
+            self.glow = self.make_glow(width * 2, height * 2)
 
     def make_glow(self, width, height):
         """A soft ring of light round the hole (the middle stays dark so it still looks deep),
@@ -3237,8 +3241,9 @@ class Game:
         # Glowing, swirling effects on the entrance and exit portals
         self.portals = []
         if self.selected_map in PORTALS:
+            small_glow = self.selected_map in PORTAL_SMALL_GLOW
             for (centre_x, centre_y, width, height, kind) in PORTALS[self.selected_map]:
-                self.portals.append(PortalEffect(centre_x, centre_y, width, height, kind))
+                self.portals.append(PortalEffect(centre_x, centre_y, width, height, kind, small_glow))
         # Maps with a river or waterfall get flowing water
         self.flowing_water = []
         if self.selected_map in FLOWING_WATER:
