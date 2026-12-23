@@ -2932,9 +2932,9 @@ class Game:
             if self.show_quit_popup:
                 if self.yes_button.is_clicked(event):
                     if self.state == "playing":
-                        # In a game, Yes leaves the game and goes back to the main menu
+                        # In a game, Yes leaves the game and goes to the Choose a Map screen (change 247)
                         self.show_quit_popup = False
-                        self.change_screen("main_menu")
+                        self.change_screen("map_select")
                     else:
                         self.quit()
                 elif self.no_button.is_clicked(event):
@@ -2986,8 +2986,8 @@ class Game:
                     self.feedback.open()
                 continue
 
-            # Esc opens the "are you sure" pop-up (on a menu Yes closes the game, in a game Yes goes back
-            # to the main menu). It does nothing during the loading screen, the fade, or the night-falling transition.
+            # Esc opens the "are you sure" pop-up (on a menu Yes closes the game, in a game Yes goes to the
+            # Choose a Map screen). It does nothing during the loading screen, the fade, or the night-falling transition.
             if event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE:
                 if (self.state != "loading" and self.state != "fading"
                         and self.state != "night_falling"):
@@ -4735,7 +4735,7 @@ class Game:
             music_button = self.music_off_button
 
         if self.state == "playing":
-            self.settings_quit_button.text = "Main menu"       # in a game, Yes goes back to the main menu
+            self.settings_quit_button.text = "Leave game"      # in a game, Yes goes to the Choose a Map screen (change 247)
         else:
             self.settings_quit_button.text = "Quit game"
         buttons_to_draw = [sound_button, music_button, self.help_button, self.settings_quit_button]
