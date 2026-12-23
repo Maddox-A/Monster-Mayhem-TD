@@ -12,6 +12,8 @@
 # copy lines up with the real path and the grass beside it.
 # Change 257: the path stopped going on past the portal - it now ends under the bottom of the portal's rim
 # (grass is put back beyond that). The end is at the edge of a paving stone, so it looks like the real end of the path.
+# Change 258: one more paving stone at the end of the path (part of it is under the portal), the end of the
+# path gets a dark edge like its sides, and the patch is bigger with a softer edge so no dark ring shows round it.
 # Usage (from the project folder): python tools/new_maps/swap_map4_portals.py
 import math
 import pygame
@@ -33,15 +35,19 @@ TARGETS = [(842, 217), (46, 699)]
 
 # The old bottom-left portal is covered with a copy of the map from further up the path
 OLD_CENTRE = (46, 761)          # the old portal's middle
-OLD_RADIUS = 58                 # it is about this big (with its shadow)
+OLD_RADIUS = 68                 # it is about this big with its shadow (change 258: was 58, which left a dark ring)
 PATH_STEP = (126, -87)          # three paving stones further along the path (measured: this lines up best)
-SOFT_EDGE = 6                   # the patch fades in over this many pixels
+SOFT_EDGE = 12                  # the patch fades in over this many pixels (change 258: was 6)
 
 # Where the path ends (change 257): a line across the path through this point, at the edge of the paving
 # stone that touches the bottom of the portal (tried 46, 58, 64, 69, 71, 73 and 75 - this one looked best)
-PATH_END = (71, 753)
+# (change 258: one paving stone further, (71, 753) -> (30, 780), just past the gap between two stones)
+PATH_END = (30, 780)
 PATH_DIRECTION = (0.817, -0.576)    # one step along the path, towards the top right (the path's slope)
-GRASS_STEP = -110               # the grass past the end is copied from this many pixels higher up
+GRASS_STEP = -130               # the grass past the end is copied from this many pixels higher up
+PATH_HALF_WIDTH = 36            # from the middle of the path to the outside of its black edge
+END_EDGE = 2.5                  # how thick the dark edge at the end of the path is
+END_COLOUR = (18, 14, 13)       # the same near-black as the path's sides
 
 
 def is_background(colour):
@@ -139,8 +145,12 @@ def cover_old_portal(picture):
                 alpha = int(255 * (OLD_RADIUS - distance) / SOFT_EDGE)
             # how far along the path this pixel is from the path's end (below 0 = past the end)
             along = (map_x - PATH_END[0]) * PATH_DIRECTION[0] + (map_y - PATH_END[1]) * PATH_DIRECTION[1]
+            # how far this pixel is from the middle of the path (sideways)
+            across = (map_x - PATH_END[0]) * -PATH_DIRECTION[1] + (map_y - PATH_END[1]) * PATH_DIRECTION[0]
             if along < 0:
                 colour = clean.get_at((map_x, map_y + GRASS_STEP))       # grass
+            elif along < END_EDGE and abs(across) <= PATH_HALF_WIDTH:
+                colour = END_COLOUR                                      # the dark edge at the end of the path
             else:
                 colour = clean.get_at((map_x + PATH_STEP[0], map_y + PATH_STEP[1]))   # path
             patch.set_at((x, y), (colour[0], colour[1], colour[2], alpha))
