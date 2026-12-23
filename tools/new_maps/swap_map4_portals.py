@@ -20,8 +20,17 @@ FEATHER = 1.5                   # the oval's edge fades out over this many pixel
 SCALE_X = 1.45
 SCALE_Y = SCALE_X * (1024 / 720) / (1536 / 1280)
 
-# where the old portals are on Map 4 (picture pixels) - the new ones go in the same places
-TARGETS = [(842, 217), (46, 760)]
+# where the new portals go on Map 4 (picture pixels)
+# (change 255: the bottom-left one moved up from y 760 to 736, so it sits where the path comes in)
+TARGETS = [(842, 217), (46, 736)]
+
+# Moving the bottom-left portal up leaves the bottom of the old portal showing, so that part is covered
+# with the grass just below it (the same grass, so it matches)
+OLD_CENTRE = (46, 761)          # the old portal's middle
+OLD_RADIUS = 58                 # it is about this big (with its shadow)
+PATCH_TOP = 768                 # only the part below this line is covered (the path is above it)
+GRASS_SHIFT = 42                # the grass is copied from this many pixels further down
+SOFT_EDGE = 6                   # the patch fades in over this many pixels
 
 
 def is_background(colour):
@@ -98,9 +107,36 @@ def cut_portal(source):
     return pygame.transform.smoothscale(piece, new_size)
 
 
+def cover_old_bottom(picture):
+    """Covers the bottom of the old bottom-left portal with the grass just below it."""
+    clean = picture.copy()
+    left = OLD_CENTRE[0] - OLD_RADIUS
+    top = PATCH_TOP
+    patch = pygame.Surface((OLD_RADIUS * 2 + 1, OLD_CENTRE[1] + OLD_RADIUS - PATCH_TOP + 1), pygame.SRCALPHA)
+    for x in range(patch.get_width()):
+        for y in range(patch.get_height()):
+            map_x = left + x
+            map_y = top + y
+            if map_x < 0:
+                continue
+            distance = math.sqrt((map_x - OLD_CENTRE[0]) ** 2 + (map_y - OLD_CENTRE[1]) ** 2)
+            if distance > OLD_RADIUS:
+                continue
+            # fade in at the top edge and the round edge, so there is no hard line
+            alpha = 255
+            if OLD_RADIUS - distance < SOFT_EDGE:
+                alpha = int(255 * (OLD_RADIUS - distance) / SOFT_EDGE)
+            if y < SOFT_EDGE:
+                alpha = min(alpha, int(255 * y / SOFT_EDGE))
+            colour = clean.get_at((map_x, map_y + GRASS_SHIFT))
+            patch.set_at((x, y), (colour[0], colour[1], colour[2], alpha))
+    picture.blit(patch, (left, top))
+
+
 source = pygame.image.load("assets/Originals/Portal picture from Maddox.png")
 map4 = pygame.image.load("assets/Originals/Map 4 (before the change 252).png")     # the picture with Map 4's own portals
 portal = cut_portal(source)
+cover_old_bottom(map4)
 for centre in TARGETS:
     map4.blit(portal, portal.get_rect(center=centre))
 pygame.image.save(map4, "assets/Maps/Map 4.png")
