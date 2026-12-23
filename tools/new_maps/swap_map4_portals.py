@@ -10,6 +10,8 @@
 # path now carries on under it (before, the path stopped where the old portal was). The old portal is
 # covered with a copy of the path from three stones further along - the path is straight there, so the
 # copy lines up with the real path and the grass beside it.
+# Change 257: the path stopped going on past the portal - it now ends under the bottom of the portal's rim
+# (grass is put back beyond that). The end is at the edge of a paving stone, so it looks like the real end of the path.
 # Usage (from the project folder): python tools/new_maps/swap_map4_portals.py
 import math
 import pygame
@@ -34,6 +36,12 @@ OLD_CENTRE = (46, 761)          # the old portal's middle
 OLD_RADIUS = 58                 # it is about this big (with its shadow)
 PATH_STEP = (126, -87)          # three paving stones further along the path (measured: this lines up best)
 SOFT_EDGE = 6                   # the patch fades in over this many pixels
+
+# Where the path ends (change 257): a line across the path through this point, at the edge of the paving
+# stone that touches the bottom of the portal (tried 46, 58, 64, 69, 71, 73 and 75 - this one looked best)
+PATH_END = (71, 753)
+PATH_DIRECTION = (0.817, -0.576)    # one step along the path, towards the top right (the path's slope)
+GRASS_STEP = -110               # the grass past the end is copied from this many pixels higher up
 
 
 def is_background(colour):
@@ -129,7 +137,12 @@ def cover_old_portal(picture):
             alpha = 255
             if OLD_RADIUS - distance < SOFT_EDGE:
                 alpha = int(255 * (OLD_RADIUS - distance) / SOFT_EDGE)
-            colour = clean.get_at((map_x + PATH_STEP[0], map_y + PATH_STEP[1]))
+            # how far along the path this pixel is from the path's end (below 0 = past the end)
+            along = (map_x - PATH_END[0]) * PATH_DIRECTION[0] + (map_y - PATH_END[1]) * PATH_DIRECTION[1]
+            if along < 0:
+                colour = clean.get_at((map_x, map_y + GRASS_STEP))       # grass
+            else:
+                colour = clean.get_at((map_x + PATH_STEP[0], map_y + PATH_STEP[1]))   # path
             patch.set_at((x, y), (colour[0], colour[1], colour[2], alpha))
     picture.blit(patch, (left, top))
 

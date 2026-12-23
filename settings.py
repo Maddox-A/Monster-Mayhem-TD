@@ -271,7 +271,8 @@ MAP_PATHS = {
         (412, 253), (408, 279), (399, 303), (386, 325), (375, 348), (360, 371),
         (335, 385), (307, 388), (282, 392), (257, 408), (236, 423), (214, 436),
         (191, 447), (165, 463), (138, 479), (117, 492), (96, 505), (70, 522),
-        (52, 533), (40, 505),             # (change 256: walks up into the portal, which sits on the path)
+        (40, 505),                        # (change 256: walks up into the portal; change 257: straight from the
+                                          #  end of the path, which now stops at the portal)
     ],
 }
 PATH_SMOOTHING = 3             # how many times the corners of each path are rounded off (0 = sharp corners)
